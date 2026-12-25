@@ -1,0 +1,9 @@
+.cache
+build
+node_modules
+extensions/*/node_modules
+extensions/*/dist
+data
+.env
+.git
+.shopify

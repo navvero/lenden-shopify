@@ -1,0 +1,11 @@
+{
+  "heading": "Payment",
+  "preparing": "Preparing your payment…",
+  "payText": "Your order is waiting for payment. Pay with bKash, Nagad, Rocket or another wallet on the secure payment page.",
+  "payButton": "Pay now",
+  "reviewText": "Your payment is being checked. This page updates when it is confirmed.",
+  "reviewLink": "View the payment",
+  "paidHeading": "Payment received",
+  "paidText": "Thank you, your payment is confirmed.",
+  "error": "The payment could not be loaded. Please reload the page."
+}

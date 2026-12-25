@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/navvero/lenden-shopify/security/advisories/new
+    about: Please report vulnerabilities privately, not as an issue.
+  - name: A problem in the Lenden server
+    url: https://github.com/navvero/lenden/issues/new/choose
+    about: Checkout pages, SMS matching, the admin panel and the API live in the Lenden repository.

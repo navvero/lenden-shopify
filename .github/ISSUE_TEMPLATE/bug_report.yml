@@ -1,0 +1,36 @@
+name: Bug report
+description: Something in the app doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Never paste real API keys, webhook secrets, Shopify tokens, phone numbers, TrxIDs or server addresses: replace them with made-up ones.
+        Security problems go through **Security → Report a vulnerability**, not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. …\n2. …\n3. …"
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: App commit or release, Node.js, and the Lenden commit or date.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or order note
+      description: The app's log lines starting with "[lenden]" and the order's note lines starting with "[Lenden".
+      render: text

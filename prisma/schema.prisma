@@ -1,0 +1,75 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// Note that some adapters may set a maximum length for the String type by default, please ensure your strings are long
+// enough when changing adapters.
+// See https://www.prisma.io/docs/orm/reference/prisma-schema-reference#string for more information
+datasource db {
+  provider = "sqlite"
+  url      = "file:../data/lenden.sqlite"
+}
+
+model Session {
+  id            String    @id
+  shop          String
+  state         String
+  isOnline      Boolean   @default(false)
+  scope         String?
+  expires       DateTime?
+  accessToken   String
+  userId        BigInt?
+  firstName     String?
+  lastName      String?
+  email         String?
+  accountOwner  Boolean   @default(false)
+  locale        String?
+  collaborator  Boolean?  @default(false)
+  emailVerified Boolean?  @default(false)
+  refreshToken        String?
+  refreshTokenExpires DateTime?
+}
+
+// Lenden connection of one shop. apiKey and webhookSecret are encrypted (see app/lenden/settings.server.ts).
+model LendenSettings {
+  shop          String   @id
+  serverUrl     String   @default("")
+  apiKey        String   @default("")
+  webhookSecret String   @default("")
+  methodName    String   @default("")
+  sendCustomer  Boolean  @default(true)
+  // Signs the buyer's payment links (/pay/<shop>/<order>/<signature>).
+  linkSecret    String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+// One Shopify order paid through Lenden and the Lenden payments made for it.
+model LendenOrder {
+  id               String   @id @default(cuid())
+  shop             String
+  orderId          String
+  orderName        String   @default("")
+  // The payment the order waits for now ("" while an old one is being replaced).
+  currentPaymentId String   @default("")
+  // JSON array of every Lenden payment id made for the order; webhooks for others are ignored.
+  paymentIds       String   @default("[]")
+  // The payment that paid the order (it was marked as paid in Shopify for it).
+  paidPaymentId    String?
+  // JSON array of things done once, such as "short:<paymentId>" or "expired:<paymentId>".
+  done             String   @default("[]")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([shop, orderId])
+}
+
+// Short per-order lock so a webhook and a buyer's request can't update the same order at once.
+model OrderLock {
+  key      String   @id
+  token    String
+  lockedAt DateTime
+}

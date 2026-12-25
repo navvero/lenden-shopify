@@ -1,0 +1,22 @@
+# Shows the "Pay now" button for Lenden orders on the thank-you page.
+# https://shopify.dev/docs/api/checkout-ui-extensions/latest/configuration
+api_version = "2026-10"
+
+[[extensions]]
+name = "Lenden payment (thank-you page)"
+handle = "lenden-thank-you"
+type = "ui_extension"
+
+[[extensions.targeting]]
+module = "./src/ThankYou.tsx"
+target = "purchase.thank-you.block.render"
+
+[extensions.capabilities]
+# Calls the app to start or reuse the order's Lenden payment. Turn on "Network access" for the
+# app in the Dev Dashboard (Settings → Access requests); it is approved at once.
+network_access = true
+
+# The app's address, written on the shop by the app when its settings page is opened.
+[[extensions.metafields]]
+namespace = "$app:lenden"
+key = "app_url"
