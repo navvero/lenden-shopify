@@ -3,8 +3,8 @@ import { redirect } from "react-router";
 import { shopDomain } from "../lenden/format";
 import { verifyPayLink } from "../lenden/links.server";
 import { page } from "../lenden/page.server";
-import { fetchOrder } from "../lenden/shopify-orders.server";
-import { ensurePayment, errorText, log, refreshCurrentPayment, shopContext } from "../lenden/sync.server";
+import { fetchStatusPageUrl } from "../lenden/shopify-orders.server";
+import { ensurePayment, errorText, log, refreshCurrentPayment, shopContext, type ShopContext } from "../lenden/sync.server";
 
 /**
  * The buyer's payment link: /pay/<shop>/<orderId>/<signature>
@@ -14,6 +14,15 @@ import { ensurePayment, errorText, log, refreshCurrentPayment, shopContext } fro
  * back to the same link with ?return=1: the payment is checked at once (in case the webhook is
  * late) and the buyer goes on to the order status page.
  */
+const noStore = { headers: { "Cache-Control": "no-store" } };
+
+/** On to the order status page, or a short message when Shopify doesn't give the app its address. */
+async function toOrder(ctx: ShopContext, orderId: string, title: string, text: string) {
+  const url = await fetchStatusPageUrl(ctx.admin, orderId);
+  if (url) throw redirect(url, noStore);
+  return page(200, title, `${text} You can see the order from the link in your confirmation email.`);
+}
+
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const shop = shopDomain(params.shop);
   const orderId = params.order ?? "";
@@ -28,26 +37,23 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const returning = new URL(request.url).searchParams.has("return");
   try {
     if (returning) {
-      await refreshCurrentPayment(ctx, orderId, "buyer returned");
-      const order = await fetchOrder(ctx.admin, orderId);
-      if (order) throw redirect(order.statusPageUrl, { headers: { "Cache-Control": "no-store" } });
-      return page(404, "Order not found", "This order no longer exists.");
+      const payment = await refreshCurrentPayment(ctx, orderId, "buyer returned");
+      return payment?.status === "paid"
+        ? await toOrder(ctx, orderId, "Payment received", "Thank you, your payment is confirmed.")
+        : await toOrder(ctx, orderId, "Thank you", "Your order is updated as soon as the payment is confirmed.");
     }
 
     const result = await ensurePayment(ctx, orderId, "payment link");
     switch (result.kind) {
       case "pending":
       case "review":
-        throw redirect(result.checkoutUrl, { headers: { "Cache-Control": "no-store" } });
+        throw redirect(result.checkoutUrl, noStore);
       case "paid":
-        throw redirect(result.statusUrl, { headers: { "Cache-Control": "no-store" } });
+        return await toOrder(ctx, orderId, "Already paid", "This order is paid; nothing more is due.");
       case "cancelled":
-        return page(410, "Order cancelled", "This order was cancelled, so it can't be paid any more.", {
-          href: result.statusUrl,
-          label: "View the order",
-        });
+        return page(410, "Order cancelled", "This order was cancelled, so it can't be paid any more.");
       case "not_found":
-        return page(404, "Order not found", "This order no longer exists.");
+        return page(404, "Order not found", "This order no longer exists, or it is too old to be paid here. Please contact the store.");
       case "not_lenden":
         return page(409, "Another payment method", "This order isn't paid with this payment method any more.");
       case "wrong_currency":

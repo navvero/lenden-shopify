@@ -11,7 +11,7 @@ Thanks for helping. This app decides when a Shopify order counts as paid, so cha
 See **Development** in the [README](README.md): `npm install`, `npm run config:link` with your own Partner account and development store, then `npm run dev`. Run a Lenden server you can reach from the tunnel to pay test orders end to end.
 
 ## Rules reviews check
-- Orders change only through `applyPayment()` / `ensurePayment()` in `app/lenden/sync.server.ts`, under the per-order lock, and every path stays safe to run twice (webhook retries, the buyer's return and the extensions can arrive in any order). Anything done once goes through a `done` marker.
+- Orders change only through `applyPayment()` / `ensurePayment()` / `closeStalePayment()` in `app/lenden/sync.server.ts`, under the per-order lock, and every path stays safe to run twice (webhook retries, the buyer's return and the extensions can arrive in any order). Anything done once goes through a `done` marker, saved after the work, so a failed try is repeated.
 - Never trust a webhook body for state: check the signature, then read the payment from the Lenden API.
 - Never send the API key anywhere but the configured Lenden server, and never follow redirects with it.
 - Amounts are compared in paisa (integers), never as floats.

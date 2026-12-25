@@ -36,7 +36,6 @@ export interface CreatePaymentBody {
   metadata?: Record<string, unknown>;
   successUrl?: string;
   cancelUrl?: string;
-  expiresInMinutes?: number;
 }
 
 export class LendenError extends Error {
@@ -79,7 +78,7 @@ export class LendenApi {
     return this.request("GET", `/api/v1/payments?externalId=${encodeURIComponent(externalId)}`);
   }
 
-  /** Close a pending payment. */
+  /** Close a pending payment. An expired one stays expired, but a late SMS can't pay it any more. */
   cancelPayment(id: string) {
     return this.request("POST", `/api/v1/payments/${encodeURIComponent(id)}/cancel`);
   }

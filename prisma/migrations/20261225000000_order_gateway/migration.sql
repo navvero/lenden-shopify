@@ -1,0 +1,1 @@
+ALTER TABLE "LendenOrder" ADD COLUMN "gateway" TEXT NOT NULL DEFAULT '';

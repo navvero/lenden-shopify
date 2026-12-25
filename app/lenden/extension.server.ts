@@ -2,7 +2,7 @@ import type { JwtPayload } from "@shopify/shopify-app-react-router/server";
 import { numericId, shopDomain } from "./format";
 import { payLink } from "./links.server";
 import { fetchOrder } from "./shopify-orders.server";
-import { ensurePayment, errorText, log, shopContext } from "./sync.server";
+import { errorText, log, orderIsPaid, refreshCurrentPayment, shopContext, takesLenden, type ShopContext } from "./sync.server";
 
 /**
  * What the thank-you and order status extensions show for an order:
@@ -20,49 +20,41 @@ type ExtensionState =
   | { state: "cancelled" }
   | { state: "error" };
 
-/** How long an order is answered for when nothing ties it to the buyer. */
-const GUEST_WINDOW_MS = 24 * 60 * 60 * 1000;
+export interface ExtensionRequest {
+  orderId?: unknown;
+  confirmationNumber?: unknown;
+}
 
-export async function extensionState(sessionToken: JwtPayload, rawOrderId: unknown): Promise<ExtensionState> {
+export async function extensionState(sessionToken: JwtPayload, body: ExtensionRequest): Promise<ExtensionState> {
   const shop = shopDomain(sessionToken.dest);
-  const orderId = numericId(typeof rawOrderId === "string" || typeof rawOrderId === "number" ? rawOrderId : null);
+  const orderId = numericId(typeof body.orderId === "string" || typeof body.orderId === "number" ? body.orderId : null);
   if (!shop || !orderId) return { state: "none" };
   const ctx = await shopContext(shop);
   if (!ctx) return { state: "none" };
-
   try {
-    const order = await fetchOrder(ctx.admin, orderId);
-    if (!order) return { state: "waiting" };
-    // The session token proves the shop, not the buyer: tie the order to the signed-in customer
-    // when both are known, and otherwise answer only for recent orders.
-    const customer = typeof sessionToken.sub === "string" && sessionToken.sub.includes("Customer") ? sessionToken.sub : null;
-    if (customer && order.customerId) {
-      if (numericId(order.customerId) !== numericId(customer)) return { state: "none" };
-    } else if (Date.now() - new Date(order.createdAt).getTime() > GUEST_WINDOW_MS) {
-      return { state: "none" };
-    }
-
-    const result = await ensurePayment(ctx, orderId, "extension");
-    switch (result.kind) {
-      case "pending":
-      case "review": {
-        const url = (await payLink(shop, orderId)) ?? result.checkoutUrl;
-        return { state: result.kind === "pending" ? "pay" : "review", url };
-      }
-      case "paid":
-        return { state: "paid" };
-      case "cancelled":
-        return { state: "cancelled" };
-      case "not_found":
-      case "busy":
-        return { state: "waiting" };
-      case "error":
-        return { state: "error" };
-      default:
-        return { state: "none" };
-    }
+    return await orderState(ctx, orderId, String(body.confirmationNumber ?? ""));
   } catch (error) {
     log(shop, `order ${orderId}: extension request failed: ${errorText(error)}`, "error");
     return { state: "error" };
   }
+}
+
+/**
+ * Only looks: a payment is made when the order is placed or when the buyer presses "Pay now", never
+ * because a page was opened. A new payment closes the one before it, which may still be waiting for a late SMS.
+ */
+export async function orderState(ctx: ShopContext, orderId: string, confirmationNumber: string): Promise<ExtensionState> {
+  const order = await fetchOrder(ctx.admin, orderId);
+  if (!order) return { state: "waiting" };
+  // The session token proves the shop, not the buyer; order ids can be guessed, this random code can't.
+  if (!order.confirmationNumber || order.confirmationNumber !== confirmationNumber) return { state: "none" };
+  if (!(await takesLenden(ctx, order)) || order.outstanding.currencyCode !== "BDT") return { state: "none" };
+  if (order.cancelledAt) return { state: "cancelled" };
+  if (orderIsPaid(order)) return { state: "paid" };
+
+  const url = await payLink(ctx.shop, orderId);
+  if (!url) return { state: "none" };
+  const payment = await refreshCurrentPayment(ctx, orderId, "extension");
+  if (payment?.status === "paid" || payment?.status === "refunded") return { state: "paid" };
+  return { state: payment?.status === "review" ? "review" : "pay", url };
 }

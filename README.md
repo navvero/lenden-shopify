@@ -27,23 +27,23 @@ What this means in practice:
 ## What the app does
 
 - **Order placed** (`orders/create` webhook) with the watched manual method: creates the Lenden payment (`POST /api/v1/payments`; `externalId` = the Shopify order id; amount = the amount due in Taka; `metadata` = shop, order id and name). The buyer's name, phone and email go along if you allow it. The app saves the buyer's payment link in the order metafield `lenden.payment_url` and in the order note.
-- **Payment link** `/pay/<shop>/<order>/<signature>`: signed per shop and never expiring. Opening it reuses the order's open Lenden payment or makes a new one, then sends the buyer to the Lenden payment page. If the amount due changed (the order was edited), the old payment is cancelled and a new one made, as Lenden's `409 external_id_conflict` requires. If the last payment expired, a new one is made.
-- **Back from Lenden**: the buyer comes back through the same link with `?return=1`. The app checks the payment at once (in case the webhook is late), then opens Shopify's order status page.
-- **Thank-you page and order status page** extensions: show **Pay now** while the order waits for payment, "being checked" while a bank or QR proof is reviewed, and "Payment received" once it is paid. They call the app with Shopify's session token.
+- **Payment link** `/pay/<shop>/<order>/<signature>`: signed per shop and never expiring. Opening it reuses the order's open Lenden payment or makes a new one, then sends the buyer to the Lenden payment page. If the amount due changed (the order was edited), the old payment is cancelled and a new one made, as Lenden's `409 external_id_conflict` requires. If the last payment expired, a new one is made. Shopify lets the app read orders of the last 60 days, so older ones can't be paid through the link.
+- **Back from Lenden**: the buyer comes back through the same link with `?return=1`. The app checks the payment at once (in case the webhook is late), then opens Shopify's order status page. Shopify counts that page's address as protected customer data: without access to it the buyer sees a short message instead.
+- **Thank-you page and order status page** extensions: show **Pay now** while the order waits for payment, "being checked" while a bank or QR proof is reviewed, and "Payment received" once it is paid. They call the app with Shopify's session token and the order's random confirmation number, only read the order's state, and keep checking for a while so the page updates by itself.
 - **Lenden webhooks** at `/webhooks/lenden?shop=<shop>.myshopify.com`: check `X-Lenden-Signature` (HMAC-SHA256 of `"<t>.<body>"`, constant-time compare, at most 5 minutes old). Then the app reads the payment fresh from Lenden and applies it under a per-order lock, so events can come late, twice or out of order:
   - `payment.paid` → the order is marked as paid (`orderMarkAsPaid`), tagged `lenden-paid`, with a note (wallet, TrxID, payer number, fee, and whether the SMS is still to come). If the payment's amount doesn't match the amount due, the order is **not** marked as paid; it is flagged instead.
-  - `payment.paid` again with `paidAmount` below `amount + fee` (Lenden's SMS showed less money arrived) → the order is flagged, once per payment. If you release it after checking, a later webhook doesn't flag it again.
+  - `payment.paid` again with `paidAmount` below `amount + fee` (Lenden recorded less money than was asked) → the order is flagged, once per payment. If you release it after checking, a later webhook doesn't flag it again.
   - `payment.cancelled` after the order was marked as paid (Lenden reversed a payment confirmed before its SMS, and the money never came) → flagged. A cancelled payment on an unpaid order → tagged `lenden-check` with a note; the order isn't cancelled automatically.
   - `payment.expired` → a note; the buyer can still pay from the order status page or the link, which makes a new payment.
   - `payment.refunded` (or a partial refund on a paid payment) → tagged `lenden-refunded` with a note, once per refunded amount.
-  - A second paid payment for an order that is already paid → a note asking you to refund it in Lenden.
-- **Order cancelled in Shopify** (`orders/cancelled`) → its pending Lenden payment is cancelled, so it can't be paid any more.
-- **Flagged** means: the order's open fulfillment orders are put **on hold**, the order is tagged `lenden-check`, and the note says why. Filter orders by the `lenden-check` tag to find them.
+  - A second paid payment for an order that is already paid → tagged `lenden-check` with a note asking you to refund it in Lenden.
+- **Order cancelled, paid another way or edited in Shopify** (`orders/cancelled`, `orders/paid`, `orders/edited`) → its open Lenden payment is closed if it no longer fits, so the buyer can't pay a cancelled order, pay twice or pay an old amount. If something is still due, **Pay now** makes a new payment.
+- **Flagged** means: the order's open fulfillment orders are put **on hold**, the order is tagged `lenden-check`, and the note says why (also when Shopify didn't allow the hold). Filter orders by the `lenden-check` tag to find them, with the ones that only need a look.
 - The API key and webhook secret are stored encrypted. The app never follows a redirect with the API key, and the Lenden server URL must use `https://`.
 
 ## Requirements
 
-- A Lenden server you run, reachable over HTTPS from where this app runs, and able to reach the app for webhooks.
+- A Lenden server you run, reachable over HTTPS from where this app runs, and able to reach the app for webhooks. Lenden calls only public addresses, so the app can't sit on a private network.
 - A Shopify store whose currency is Bangladeshi Taka (BDT).
 - A [Shopify Partner](https://www.shopify.com/partners) account (free) to create the app in the Dev Dashboard. Each shop owner runs their own copy of this app, installed on their own store (custom distribution). It isn't a public App Store app.
 - Node.js 22.20 or later (or Docker) to run it, and [Shopify CLI](https://shopify.dev/docs/api/shopify-cli) (`npm install -g @shopify/cli`) to set it up.
@@ -78,7 +78,7 @@ npm run deploy
 
 In the [Dev Dashboard](https://dev.shopify.com/dashboard/), open the app:
 
-- **Protected customer data**: request access to protected customer data (orders are protected data). Choose the reasons that match: the app reads orders to take their payment. To send the buyer's name, phone and email to Lenden, also select those fields. Without them the app works, but Lenden payments are made without the buyer's details. On a development store this is granted at once; for a live store, follow the steps the dashboard shows.
+- **Protected customer data**: request access to protected customer data (orders are protected data). Choose the reasons that match: the app reads orders to take their payment. To send the buyer's name, phone and email to Lenden, also select those fields. Without them the app works, but Lenden payments are made without the buyer's details, and buyers coming back from Lenden see a short message instead of the order status page. On a development store this is granted at once; for a live store, follow the steps the dashboard shows.
 - **Network access** (Settings → Access requests): turn on network access for checkout and account UI extensions. It is approved at once. The **Pay now** extensions need it to call the app.
 
 ### 4. Install the app and fill in the settings
@@ -87,7 +87,7 @@ Install the app on your store from the Dev Dashboard (or with `shopify app dev`,
 
 - the **Lenden server URL**, for example `https://pay.example.com`,
 - the **API key** and **webhook secret** from step 1,
-- the **manual payment method name**. The default is `bKash / Nagad / Bangla QR (Lenden)`; it must match the method you create in step 6, compared without regard to upper or lower case.
+- the **manual payment method name**. The default is `bKash / Nagad / Bangla QR (Lenden)`; it must match the method you create in step 6, compared without regard to upper or lower case. Renaming it later is safe: orders already followed by the app stay with it.
 
 Press **Test connection** to check the URL and key.
 
@@ -133,7 +133,7 @@ Shopify's Admin API can't add comments to an order's timeline, so the app writes
 | Tag | Meaning |
 | --- | --- |
 | `lenden-paid` | Marked as paid for a Lenden payment. |
-| `lenden-check` | Needs a look: amount mismatch, short SMS, reversed or cancelled payment, or a second payment. Fulfillment is put on hold where Shopify allows it. |
+| `lenden-check` | Needs a look; the note says why. For an amount mismatch, less money than asked, a reversed payment or an order Shopify won't mark as paid, fulfillment is also put on hold. A cancelled payment or a second payment only gets the tag. |
 | `lenden-refunded` | Money was refunded in Lenden; record the refund in Shopify. |
 
 ## Development
@@ -156,12 +156,13 @@ Checks (CI runs the same):
 npm run check
 ```
 
-`npm run check` runs the TypeScript check (app and both extensions), ESLint and the tests. The tests run the order flow against a fake Shopify Admin API and a fake Lenden server on a throwaway database. They cover payment creation and reuse, marking paid exactly once, a failed or lost answer from Shopify, short SMS, mismatches, a changed amount, reversal, expiry, refunds, a second payment, store cancellation and the webhook signature.
+`npm run check` runs the TypeScript check (app and both extensions), ESLint and the tests. The tests run the order flow against a fake Shopify Admin API and a fake Lenden server on a throwaway database. They cover payment creation and reuse, marking paid exactly once, a failed or lost answer from Shopify, short SMS, mismatches, a changed amount, reversal, expiry, refunds, a second payment, orders cancelled, paid or edited in Shopify, what the **Pay now** blocks may see, and the webhook signature.
 
 ### How the code is organised
 
 - `app/lenden/api.server.ts`: the Lenden REST client (create, get, find by `externalId`, cancel; no redirects).
-- `app/lenden/sync.server.ts`: `ensurePayment()` (make or reuse the order's payment) and `applyPayment()`, the one place that changes an order to match its Lenden payment. Every path is safe to run twice.
+- `app/lenden/sync.server.ts`: `ensurePayment()` (make or reuse the order's payment), `applyPayment()`, the one place that changes an order to match its Lenden payment, and `closeStalePayment()` (close a payment the order no longer needs). Every path is safe to run twice.
+- `app/lenden/extension.server.ts`: what the **Pay now** blocks are told about an order (read only).
 - `app/lenden/shopify-orders.server.ts`: the Admin GraphQL calls (order, mark as paid, note, tags, metafields, fulfillment hold).
 - `app/lenden/signature.server.ts`, `links.server.ts`, `lock.server.ts`, `settings.server.ts`: webhook signatures, signed payment links, the per-order lock, encrypted settings.
 - `app/routes.ts`: every address the app answers and the file that handles it.

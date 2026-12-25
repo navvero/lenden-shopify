@@ -3,6 +3,8 @@ import db from "../db.server";
 
 /** A lock older than this came from a request that died and may be taken over. */
 const STALE_MS = 60_000;
+/** The holder renews its lock this often, so slow work never looks like a dead request. */
+const RENEW_MS = 15_000;
 
 /**
  * Run `work` while holding a short lock for `key`, so a Lenden webhook and a buyer's request
@@ -22,9 +24,13 @@ async function withLock<T>(key: string, work: () => Promise<T>): Promise<{ ok: t
   }
   const holder = await db.orderLock.findUnique({ where: { key } });
   if (holder?.token !== token) return { ok: false };
+  const renew = setInterval(() => {
+    void db.orderLock.updateMany({ where: { key, token }, data: { lockedAt: new Date() } }).catch(() => undefined);
+  }, RENEW_MS);
   try {
     return { ok: true, value: await work() };
   } finally {
+    clearInterval(renew);
     // Release only our own lock, never one a later request took over.
     await db.orderLock.deleteMany({ where: { key, token } });
   }

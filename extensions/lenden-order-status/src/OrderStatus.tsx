@@ -7,6 +7,6 @@ export default async () => {
 };
 
 function Extension() {
-  const orderId = shopify.order.value?.id ?? null;
-  return <PaymentBlock path="/api/account/payment" orderId={orderId} />;
+  const order = shopify.order.value;
+  return <PaymentBlock path="/api/account/payment" orderId={order?.id ?? null} confirmationNumber={order?.confirmationNumber ?? ""} />;
 }

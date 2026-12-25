@@ -50,6 +50,8 @@ model LendenOrder {
   shop             String
   orderId          String
   orderName        String   @default("")
+  // The manual payment method the order was placed with, kept so renaming the method doesn't strand open orders.
+  gateway          String   @default("")
   // The payment the order waits for now ("" while an old one is being replaced).
   currentPaymentId String   @default("")
   // JSON array of every Lenden payment id made for the order; webhooks for others are ignored.

@@ -1,5 +1,4 @@
 import type { ActionFunctionArgs } from "react-router";
-import { LendenError } from "../lenden/api.server";
 import { numericId, shopDomain } from "../lenden/format";
 import { getSettings } from "../lenden/settings.server";
 import { verifyLendenSignature } from "../lenden/signature.server";
@@ -66,11 +65,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (!ctx) return reply(503, "not_configured");
   let fresh;
   try {
-    fresh = await ctx.api.getPayment(paymentId);
+    // Lenden waits 10 seconds for the answer, so don't spend them all here.
+    fresh = await ctx.api.getPayment(paymentId, 5_000);
   } catch (error) {
     log(shop, `webhook ${type}: reading payment ${paymentId} failed: ${errorText(error)}`, "error");
-    const status = error instanceof LendenError && error.code === "not_found" ? 200 : 503;
-    return reply(status, status === 200 ? "ignored" : "lenden_unreachable");
+    // Also when Lenden doesn't know the payment: the saved API key is then of another Lenden app, and the event must not be lost.
+    return reply(503, "lenden_unreachable");
   }
 
   try {

@@ -23,6 +23,13 @@ export function bdPhone(raw: string | null | undefined): string | null {
   return match ? `0${match[1]}` : null;
 }
 
+/** The email if Lenden accepts it (it is optional there, but a malformed one fails the whole payment), or null. */
+export function lendenEmail(raw: string | null | undefined): string | null {
+  const email = raw?.trim() ?? "";
+  const pattern = /^(?!\.)(?!.*\.\.)[A-Za-z0-9_'+\-.]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/;
+  return email.length <= 120 && pattern.test(email) ? email : null;
+}
+
 const PROVIDERS: Record<string, string> = {
   bkash: "bKash",
   nagad: "Nagad",

@@ -14,7 +14,8 @@ class ShopifyError extends Error {
   }
 }
 
-async function gql<T>(admin: AdminClient, query: string, variables: Record<string, unknown>): Promise<T> {
+/** `partial`: accept an answer in which Shopify refused some of the fields (they are null then). */
+async function gql<T>(admin: AdminClient, query: string, variables: Record<string, unknown>, partial = false): Promise<T> {
   let body: { data?: T; errors?: unknown };
   try {
     const response = await admin.graphql(query, { variables });
@@ -23,7 +24,7 @@ async function gql<T>(admin: AdminClient, query: string, variables: Record<strin
     const message = error instanceof Error ? error.message : String(error);
     throw new ShopifyError(`Shopify Admin API request failed: ${message}`);
   }
-  if (body.errors || !body.data) {
+  if (!body.data || (body.errors && !partial)) {
     throw new ShopifyError(`Shopify Admin API returned errors: ${JSON.stringify(body.errors ?? "no data")}`);
   }
   return body.data;
@@ -39,29 +40,28 @@ export interface ShopifyOrder {
   id: string;
   orderId: string;
   name: string;
-  createdAt: string;
+  /** Random code shown to the buyer (not a counter): the extensions send it to prove which order they are on. */
+  confirmationNumber: string | null;
   cancelledAt: string | null;
   paymentGatewayNames: string[];
   displayFinancialStatus: string | null;
   canMarkAsPaid: boolean;
-  statusPageUrl: string;
   outstanding: { amount: string; currencyCode: string };
-  customerId: string | null;
 }
 
+// Only fields that `read_orders` covers: one refused field would fail every order. Fields that need
+// more access (the buyer's details, the status page) have their own queries, which may come back empty.
 const ORDER_QUERY = `#graphql
   query LendenOrder($id: ID!) {
     order(id: $id) {
       id
       name
-      createdAt
+      confirmationNumber
       cancelledAt
       paymentGatewayNames
       displayFinancialStatus
       canMarkAsPaid
-      statusPageUrl
       totalOutstandingSet { shopMoney { amount currencyCode } }
-      customer { id }
     }
   }`;
 
@@ -69,14 +69,12 @@ interface OrderQueryResult {
   order: null | {
     id: string;
     name: string;
-    createdAt: string;
+    confirmationNumber: string | null;
     cancelledAt: string | null;
     paymentGatewayNames: string[];
     displayFinancialStatus: string | null;
     canMarkAsPaid: boolean;
-    statusPageUrl: string;
     totalOutstandingSet: { shopMoney: { amount: string; currencyCode: string } };
-    customer: { id: string } | null;
   };
 }
 
@@ -88,15 +86,31 @@ export async function fetchOrder(admin: AdminClient, orderId: string): Promise<S
     id: o.id,
     orderId: numericId(o.id) ?? orderId,
     name: o.name,
-    createdAt: o.createdAt,
+    confirmationNumber: o.confirmationNumber,
     cancelledAt: o.cancelledAt,
     paymentGatewayNames: o.paymentGatewayNames ?? [],
     displayFinancialStatus: o.displayFinancialStatus,
     canMarkAsPaid: o.canMarkAsPaid,
-    statusPageUrl: o.statusPageUrl,
     outstanding: o.totalOutstandingSet.shopMoney,
-    customerId: o.customer?.id ?? null,
   };
+}
+
+/**
+ * Shopify's order status page for the buyer, or null. The address counts as protected customer
+ * data, so Shopify refuses it to an app without that access.
+ */
+export async function fetchStatusPageUrl(admin: AdminClient, orderId: string): Promise<string | null> {
+  try {
+    const data = await gql<{ order: { statusPageUrl: string } | null }>(
+      admin,
+      `#graphql
+        query LendenStatusPage($id: ID!) { order(id: $id) { statusPageUrl } }`,
+      { id: orderGid(orderId) },
+    );
+    return data.order?.statusPageUrl || null;
+  } catch {
+    return null;
+  }
 }
 
 interface BuyerContact {
@@ -107,7 +121,7 @@ interface BuyerContact {
 
 /**
  * The buyer's name, phone and email. These are protected customer data: if the app hasn't been
- * given access to them, Shopify refuses the fields and the payment is made without them.
+ * given access to some of them, Shopify refuses those and the payment is made without them.
  */
 export async function fetchBuyerContact(admin: AdminClient, orderId: string): Promise<BuyerContact> {
   try {
@@ -130,6 +144,7 @@ export async function fetchBuyerContact(admin: AdminClient, orderId: string): Pr
           }
         }`,
       { id: orderGid(orderId) },
+      true,
     );
     const o = data.order;
     if (!o) return {};
@@ -208,7 +223,8 @@ export async function setPaymentUrlMetafield(admin: AdminClient, orderGidValue: 
 
 /**
  * Put the order's open fulfillment orders on hold so nothing ships until the owner has checked
- * the payment. Returns how many were held.
+ * the payment. Returns how many were held. Tries every one before it reports a failure, and skips
+ * those already on hold, so it can be run again.
  */
 export async function holdFulfillment(admin: AdminClient, orderGidValue: string, reason: string) {
   const data = await gql<{
@@ -224,19 +240,25 @@ export async function holdFulfillment(admin: AdminClient, orderGidValue: string,
     { id: orderGidValue },
   );
   let held = 0;
+  let failure: unknown;
   for (const fo of data.order?.fulfillmentOrders.nodes ?? []) {
     if (!fo.supportedActions.some((a) => a.action === "HOLD")) continue;
-    const result = await gql<{ fulfillmentOrderHold: { userErrors: { message: string }[] } }>(
-      admin,
-      `#graphql
-        mutation LendenHold($id: ID!, $fulfillmentHold: FulfillmentOrderHoldInput!) {
-          fulfillmentOrderHold(id: $id, fulfillmentHold: $fulfillmentHold) { userErrors { field message } }
-        }`,
-      { id: fo.id, fulfillmentHold: { reason: "OTHER", reasonNotes: reason.slice(0, 255) } },
-    );
-    throwUserErrors(result.fulfillmentOrderHold.userErrors, "fulfillmentOrderHold");
-    held += 1;
+    try {
+      const result = await gql<{ fulfillmentOrderHold: { userErrors: { message: string }[] } }>(
+        admin,
+        `#graphql
+          mutation LendenHold($id: ID!, $fulfillmentHold: FulfillmentOrderHoldInput!) {
+            fulfillmentOrderHold(id: $id, fulfillmentHold: $fulfillmentHold) { userErrors { field message } }
+          }`,
+        { id: fo.id, fulfillmentHold: { reason: "OTHER", reasonNotes: reason.slice(0, 255) } },
+      );
+      throwUserErrors(result.fulfillmentOrderHold.userErrors, "fulfillmentOrderHold");
+      held += 1;
+    } catch (error) {
+      failure = error;
+    }
   }
+  if (failure) throw failure;
   return held;
 }
 

@@ -14,8 +14,9 @@ FROM node:22-alpine
 RUN apk add --no-cache openssl
 WORKDIR /app
 ENV NODE_ENV=production
-COPY --from=build /app /app
-RUN mkdir -p /app/data
+COPY --from=build --chown=node:node /app /app
+RUN mkdir -p /app/data && chown node:node /app/data
+USER node
 VOLUME ["/app/data"]
 EXPOSE 3000
 CMD ["npm", "run", "docker-start"]

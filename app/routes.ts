@@ -13,7 +13,7 @@ export default [
   // Webhooks from Lenden and Shopify (the Shopify ones are listed in shopify.app.toml).
   route("webhooks/lenden", "routes/webhooks.lenden.tsx"),
   route("webhooks/orders/create", "routes/webhooks.orders.create.tsx"),
-  route("webhooks/orders/cancelled", "routes/webhooks.orders.cancelled.tsx"),
+  route("webhooks/orders/changed", "routes/webhooks.orders.changed.tsx"),
   route("webhooks/app/uninstalled", "routes/webhooks.app.uninstalled.tsx"),
   route("webhooks/app/scopes_update", "routes/webhooks.app.scopes_update.tsx"),
   route("webhooks/compliance", "routes/webhooks.compliance.tsx"),

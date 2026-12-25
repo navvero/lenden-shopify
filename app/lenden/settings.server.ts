@@ -70,9 +70,9 @@ export async function getConfigured(shop: string) {
   return api.isConfigured() ? { settings, api } : null;
 }
 
-export interface SettingsInput {
+interface SettingsInput {
   serverUrl: string;
-  /** Empty keeps the saved value. */
+  /** Empty keeps the saved value, unless the server changed: a key never goes to another server than its own. */
   apiKey: string;
   /** Empty keeps the saved value. */
   webhookSecret: string;
@@ -82,7 +82,7 @@ export interface SettingsInput {
 
 export async function saveSettings(shop: string, input: SettingsInput) {
   const existing = await db.lendenSettings.findUnique({ where: { shop } });
-  const apiKey = input.apiKey ? encrypt(input.apiKey) : existing?.apiKey ?? "";
+  const apiKey = input.apiKey ? encrypt(input.apiKey) : existing?.serverUrl === input.serverUrl ? existing.apiKey : "";
   const webhookSecret = input.webhookSecret ? encrypt(input.webhookSecret) : existing?.webhookSecret ?? "";
   const data = {
     serverUrl: input.serverUrl,

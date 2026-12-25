@@ -17,7 +17,7 @@ execFileSync(join(root, "node_modules", ".bin", "prisma"), ["migrate", "deploy",
   stdio: "ignore",
 });
 
-process.env.DATABASE_URL = url;
+process.env.TEST_DATABASE_URL = url;
 process.env.NODE_ENV = "test";
 process.env.SHOPIFY_API_KEY = "test-api-key";
 process.env.SHOPIFY_API_SECRET = "test-api-secret";

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addNoteLine, bdPhone, formatTaka, numericId, providerName, shopDomain, toPaisa } from "../app/lenden/format";
+import { addNoteLine, bdPhone, formatTaka, lendenEmail, numericId, providerName, shopDomain, toPaisa } from "../app/lenden/format";
 import { isLendenGateway, normalizeServerUrl } from "../app/lenden/validate";
 
 test("money in paisa", () => {
@@ -20,6 +20,15 @@ test("Bangladeshi mobile numbers", () => {
   assert.equal(bdPhone("01200000001"), null);
   assert.equal(bdPhone("+1 415 555 0100"), null);
   assert.equal(bdPhone(null), null);
+});
+
+test("only emails Lenden accepts", () => {
+  assert.equal(lendenEmail(" buyer.one+shop@mail.example.com "), "buyer.one+shop@mail.example.com");
+  assert.equal(lendenEmail("o'neil@example.com"), "o'neil@example.com");
+  assert.equal(lendenEmail("a..b@example.com"), null);
+  assert.equal(lendenEmail("x!y@example.com"), null);
+  assert.equal(lendenEmail(`${"a".repeat(120)}@example.com`), null);
+  assert.equal(lendenEmail(null), null);
 });
 
 test("ids and shop domains", () => {

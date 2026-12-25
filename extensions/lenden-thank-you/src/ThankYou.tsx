@@ -7,6 +7,12 @@ export default async () => {
 };
 
 function Extension() {
-  const orderId = shopify.orderConfirmation.value?.order?.id ?? null;
-  return <PaymentBlock path="/api/checkout/payment" orderId={orderId} />;
+  const confirmation = shopify.orderConfirmation.value;
+  return (
+    <PaymentBlock
+      path="/api/checkout/payment"
+      orderId={confirmation?.order?.id ?? null}
+      confirmationNumber={confirmation?.number ?? ""}
+    />
+  );
 }

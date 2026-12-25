@@ -19,10 +19,12 @@ interface Props {
   path: string;
   /** Order id (a GID or a number), or null while it isn't known. */
   orderId: string | null;
+  /** The order's random confirmation number; the app answers only when it matches. */
+  confirmationNumber: string;
 }
 
-const POLL_MS = 3_000;
-const MAX_POLLS = 20;
+/** How often and how many times to ask again: soon while Shopify makes the order, slower while a payment is checked. */
+const AGAIN = { waiting: { ms: 3_000, times: 20 }, review: { ms: 15_000, times: 60 } };
 
 function appUrl() {
   const entry = shopify.appMetafields.value.find(
@@ -36,13 +38,13 @@ function t(key: string) {
 }
 
 /** Ask the app once; null when the request failed. */
-async function ask(base: string, path: string, orderId: string): Promise<State> {
+async function ask(base: string, path: string, order: { orderId: string; confirmationNumber: string }): Promise<State> {
   try {
     const token = await shopify.sessionToken.get();
     const response = await fetch(`${base}${path}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ orderId }),
+      body: JSON.stringify(order),
     });
     return response.ok ? ((await response.json()) as State) : { state: "error" };
   } catch {
@@ -50,33 +52,35 @@ async function ask(base: string, path: string, orderId: string): Promise<State> 
   }
 }
 
-export function PaymentBlock({ path, orderId }: Props) {
+export function PaymentBlock({ path, orderId, confirmationNumber }: Props) {
+  // Read while rendering, so the block starts once Shopify delivers the metafield.
+  const base = appUrl();
   const [result, setResult] = useState<State>({ state: "loading" });
 
   useEffect(() => {
-    const base = appUrl();
     if (!orderId || !base) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const run = async (attempt: number) => {
-      const next = await ask(base, path, orderId);
+      const next = await ask(base, path, { orderId, confirmationNumber });
       if (stopped) return;
       // Ask again while the order is being made in Shopify, or while a payment is being checked.
-      const again = (next.state === "waiting" || next.state === "review") && attempt < MAX_POLLS;
+      const pace = next.state === "waiting" || next.state === "review" ? AGAIN[next.state] : null;
+      const again = pace !== null && attempt < pace.times;
       setResult(next.state === "waiting" && !again ? { state: "error" } : next);
-      if (again) timer = setTimeout(() => void run(attempt + 1), POLL_MS);
+      if (again) timer = setTimeout(() => void run(attempt + 1), pace.ms);
     };
     void run(0);
     return () => {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [orderId, path]);
+  }, [base, confirmationNumber, orderId, path]);
 
   switch (result.state) {
     case "loading":
     case "waiting":
-      return orderId && appUrl() ? (
+      return orderId && base ? (
         <s-banner heading={t("heading")}>
           <s-stack direction="inline" gap="base" alignItems="center">
             <s-spinner />

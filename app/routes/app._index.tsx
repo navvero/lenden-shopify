@@ -74,6 +74,11 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
     return { intent, ok: false, message: "The webhook secret starts with whsec_." };
   }
 
+  const saved = await getSettings(shop);
+  if (!apiKey && saved?.apiKey && saved.serverUrl !== server.url) {
+    return { intent, ok: false, message: "The server URL changed: enter the API key again, so the saved key is never sent to another server." };
+  }
+
   await saveSettings(shop, {
     serverUrl: server.url,
     apiKey,
@@ -224,8 +229,8 @@ export default function Settings() {
           </s-list-item>
           <s-list-item>When Lenden confirms the payment, the order is marked as paid.</s-list-item>
           <s-list-item>
-            Orders that need a look are tagged <s-text type="strong">lenden-check</s-text> and their fulfillment is put
-            on hold.
+            Orders that need a look are tagged <s-text type="strong">lenden-check</s-text> with a note. When money is
+            missing or doesn&apos;t match, their fulfillment is also put on hold.
           </s-list-item>
         </s-unordered-list>
       </s-section>

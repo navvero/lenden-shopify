@@ -1,8 +1,8 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
-import { extensionState } from "../lenden/extension.server";
+import { extensionState, type ExtensionRequest } from "../lenden/extension.server";
 
-/** For the order status page extension: POST { orderId } with the customer account session token. */
+/** For the order status page extension: POST { orderId, confirmationNumber } with the customer account session token. */
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   // CORS preflight (OPTIONS) is answered by authenticate.public.customerAccount.
   await authenticate.public.customerAccount(request);
@@ -11,6 +11,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { sessionToken, cors } = await authenticate.public.customerAccount(request);
-  const body = (await request.json().catch(() => ({}))) as { orderId?: unknown };
-  return cors(Response.json(await extensionState(sessionToken, body.orderId)));
+  const body = (await request.json().catch(() => ({}))) as ExtensionRequest;
+  return cors(Response.json(await extensionState(sessionToken, body)));
 };

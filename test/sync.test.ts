@@ -6,10 +6,11 @@ import db from "../app/db.server";
 import { LendenError, type CreatePaymentBody, type LendenApi, type LendenPayment } from "../app/lenden/api.server";
 import { saveSettings, getSettings, DEFAULT_METHOD_NAME } from "../app/lenden/settings.server";
 import { verifyPayLink } from "../app/lenden/links.server";
+import { orderState } from "../app/lenden/extension.server";
 import type { AdminClient } from "../app/lenden/shopify-orders.server";
 import {
   applyPayment,
-  cancelForCancelledOrder,
+  closeStalePayment,
   ensurePayment,
   type ShopContext,
 } from "../app/lenden/sync.server";
@@ -107,14 +108,12 @@ class FakeLenden {
 interface FakeOrder {
   id: string;
   name: string;
-  createdAt: string;
+  confirmationNumber: string | null;
   cancelledAt: string | null;
   paymentGatewayNames: string[];
   displayFinancialStatus: string;
   canMarkAsPaid: boolean;
-  statusPageUrl: string;
   totalOutstandingSet: { shopMoney: { amount: string; currencyCode: string } };
-  customer: { id: string } | null;
   note: string | null;
   tags: string[];
   metafields: Record<string, string>;
@@ -126,19 +125,19 @@ class FakeAdmin implements AdminClient {
   orders = new Map<string, FakeOrder>();
   /** Fail the next "mark as paid": before Shopify does it, or after (the answer is lost). */
   failMark: "before" | "after" | null = null;
+  /** Fail the next operation with this name. */
+  failNext: string | null = null;
 
   add(orderId: string, amount = "1250.00", gateway = DEFAULT_METHOD_NAME) {
     const order: FakeOrder = {
       id: `gid://shopify/Order/${orderId}`,
       name: `#${orderId.slice(-4)}`,
-      createdAt: new Date().toISOString(),
+      confirmationNumber: `CODE${orderId}`,
       cancelledAt: null,
       paymentGatewayNames: [gateway],
       displayFinancialStatus: "PENDING",
       canMarkAsPaid: true,
-      statusPageUrl: `https://store.example.com/orders/${orderId}/authenticate?key=k`,
       totalOutstandingSet: { shopMoney: { amount, currencyCode: "BDT" } },
-      customer: null,
       note: "Please call before delivery",
       tags: [],
       metafields: {},
@@ -155,6 +154,10 @@ class FakeAdmin implements AdminClient {
     const order = this.orders.get(String(v.id ?? (v.input as { id?: string } | undefined)?.id ?? ""));
     const ok = { userErrors: [] as { field: string[]; message: string }[] };
     let data: unknown;
+    if (name === this.failNext) {
+      this.failNext = null;
+      throw new Error("throttled");
+    }
     switch (name) {
       case "LendenOrder":
         data = { order: order ?? null };
@@ -332,7 +335,7 @@ test("a short SMS holds the order once per payment", async () => {
   const short = lenden.pay("pay_1", { smsConfirmed: true, paidAmount: "1000.00" });
   await applyPayment(ctx, id, short, "webhook");
   assert.equal(order.holds.length, 1);
-  assert.match(order.holds[0], /only ৳1000\.00 arrived of ৳1250\.00/);
+  assert.match(order.holds[0], /only ৳1000\.00 of the ৳1250\.00/);
   assert.ok(order.tags.includes("lenden-check"));
   // The owner released the hold; a repeated webhook doesn't hold it again.
   await applyPayment(ctx, id, short, "webhook");
@@ -459,16 +462,17 @@ test("cancelling the order in Shopify cancels its pending payment, not a paid on
   const id = newOrderId();
   admin.add(id);
   await ensurePayment(ctx, id, "test");
-  await cancelForCancelledOrder(ctx, id);
+  admin.orders.get(`gid://shopify/Order/${id}`)!.cancelledAt = new Date().toISOString();
+  await closeStalePayment(ctx, id);
   assert.deepEqual(lenden.cancels, ["pay_1"]);
-  // Again (webhook retried): not_pending is fine.
-  await cancelForCancelledOrder(ctx, id);
+  // Again (webhook retried): nothing is open any more.
+  await closeStalePayment(ctx, id);
 
   const paidId = newOrderId();
   admin.add(paidId);
   await ensurePayment(ctx, paidId, "test");
   await applyPayment(ctx, paidId, lenden.pay("pay_2"), "webhook");
-  await cancelForCancelledOrder(ctx, paidId);
+  await closeStalePayment(ctx, paidId);
   assert.deepEqual(lenden.cancels, ["pay_1"]);
 });
 
@@ -479,4 +483,113 @@ test("payments the order doesn't know are ignored", async () => {
   const stranger = await lenden.createPayment({ amount: "1250.00", externalId: "someone-else" });
   await applyPayment(ctx, id, lenden.pay(stranger.id), "webhook");
   assert.equal(order.marks, 0);
+});
+
+test("a failed hold still tags and notes the order, and the next webhook finishes it", async () => {
+  const id = newOrderId();
+  const order = admin.add(id);
+  await ensurePayment(ctx, id, "test");
+  await applyPayment(ctx, id, lenden.pay("pay_1", { smsConfirmed: false, paidAmount: null }), "webhook");
+  const reversed = { ...(await lenden.getPayment("pay_1")), status: "cancelled" as const };
+  admin.failNext = "LendenHold";
+  await assert.rejects(applyPayment(ctx, id, reversed, "webhook"));
+  assert.equal(order.holds.length, 0);
+  assert.ok(order.tags.includes("lenden-check"));
+  await applyPayment(ctx, id, reversed, "webhook");
+  await applyPayment(ctx, id, reversed, "webhook");
+  assert.equal(order.holds.length, 1);
+  assert.equal(lines(order).filter((l) => l.includes("reversed payment pay_1")).length, 1);
+});
+
+test("a note Shopify refused is written by the next webhook", async () => {
+  const id = newOrderId();
+  const order = admin.add(id);
+  await ensurePayment(ctx, id, "test");
+  const paid = lenden.pay("pay_1");
+  admin.failNext = "LendenOrderUpdate";
+  await assert.rejects(applyPayment(ctx, id, paid, "webhook"));
+  await applyPayment(ctx, id, paid, "webhook");
+  assert.equal(order.marks, 1);
+  assert.equal(lines(order).filter((l) => l.includes("Paid with bKash")).length, 1);
+});
+
+test("a refund and a reversal are noted for a payment that didn't fit the order", async () => {
+  const id = newOrderId();
+  const order = admin.add(id);
+  await ensurePayment(ctx, id, "test");
+  order.totalOutstandingSet.shopMoney.amount = "1300.00";
+  await applyPayment(ctx, id, lenden.pay("pay_1"), "webhook");
+  await applyPayment(ctx, id, { ...lenden.pay("pay_1", { refundedAmount: "1250.00" }), status: "refunded" }, "webhook");
+  assert.ok(lines(order).some((l) => l.includes("৳1250.00 of Lenden payment pay_1 was refunded") && l.includes("nothing to refund in Shopify")));
+  await applyPayment(ctx, id, { ...(await lenden.getPayment("pay_1")), status: "cancelled" }, "webhook");
+  assert.ok(lines(order).some((l) => l.includes("its money never arrived")));
+  assert.equal(order.marks, 0);
+});
+
+test("an order paid another way or edited closes its open payment; a fitting one stays", async () => {
+  const id = newOrderId();
+  const order = admin.add(id);
+  await ensurePayment(ctx, id, "test");
+  assert.equal(await closeStalePayment(ctx, id), true);
+  assert.deepEqual(lenden.cancels, []);
+  order.totalOutstandingSet.shopMoney.amount = "900.00";
+  await closeStalePayment(ctx, id);
+  assert.deepEqual(lenden.cancels, ["pay_1"]);
+  // Its "cancelled" webhook says nothing; the link makes a payment for the new amount.
+  await applyPayment(ctx, id, await lenden.getPayment("pay_1"), "webhook");
+  assert.equal(order.tags.length, 0);
+  await ensurePayment(ctx, id, "test");
+  assert.equal(lenden.lastBody?.amount, "900.00");
+
+  order.displayFinancialStatus = "PAID";
+  order.totalOutstandingSet.shopMoney.amount = "0.00";
+  await closeStalePayment(ctx, id);
+  assert.deepEqual(lenden.cancels, ["pay_1", "pay_2"]);
+});
+
+test("a payment that can't be closed stays the order's payment", async () => {
+  const id = newOrderId();
+  const order = admin.add(id);
+  await ensurePayment(ctx, id, "test");
+  order.cancelledAt = new Date().toISOString();
+  lenden.payments.get("pay_1")!.status = "review";
+  await closeStalePayment(ctx, id);
+  const row = await db.lendenOrder.findUniqueOrThrow({ where: { shop_orderId: { shop: SHOP, orderId: id } } });
+  assert.equal(row.currentPaymentId, "pay_1");
+});
+
+test("the page blocks only look, and only for whoever knows the confirmation number", async () => {
+  const id = newOrderId();
+  const order = admin.add(id);
+  await ensurePayment(ctx, id, "test");
+  assert.equal((await orderState(ctx, id, "")).state, "none");
+  assert.equal((await orderState(ctx, id, "WRONG")).state, "none");
+  assert.equal((await orderState(ctx, id, `CODE${id}`)).state, "pay");
+  lenden.payments.get("pay_1")!.status = "expired";
+  assert.equal((await orderState(ctx, id, `CODE${id}`)).state, "pay");
+  assert.equal(lenden.creates, 1);
+  lenden.payments.get("pay_1")!.status = "review";
+  assert.equal((await orderState(ctx, id, `CODE${id}`)).state, "review");
+  // The webhook is late: the page applies the payment itself.
+  lenden.pay("pay_1");
+  assert.equal((await orderState(ctx, id, `CODE${id}`)).state, "paid");
+  assert.equal(order.marks, 1);
+});
+
+test("renaming the payment method keeps open orders payable", async () => {
+  const id = newOrderId();
+  admin.add(id);
+  await ensurePayment(ctx, id, "test");
+  ctx = { ...ctx, settings: { ...ctx.settings, methodName: "Mobile wallets" } };
+  assert.equal((await ensurePayment(ctx, id, "test")).kind, "pending");
+});
+
+test("a new server address drops the saved API key", async () => {
+  const other = "other-shop.myshopify.com";
+  const input = { serverUrl: "https://a.example.com", apiKey: "lak_a", webhookSecret: "", methodName: "Lenden", sendCustomer: false };
+  await saveSettings(other, input);
+  await saveSettings(other, { ...input, apiKey: "" });
+  assert.equal((await getSettings(other))!.apiKey, "lak_a");
+  await saveSettings(other, { ...input, serverUrl: "https://b.example.com", apiKey: "" });
+  assert.equal((await getSettings(other))!.apiKey, "");
 });
