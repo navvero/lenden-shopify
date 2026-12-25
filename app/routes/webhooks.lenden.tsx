@@ -1,6 +1,7 @@
 import type { ActionFunctionArgs } from "react-router";
 import { LendenError } from "../lenden/api.server";
 import { numericId, shopDomain } from "../lenden/format";
+import { getSettings } from "../lenden/settings.server";
 import { verifyLendenSignature } from "../lenden/signature.server";
 import { applyPayment, errorText, log, paymentIdsOf, shopContext } from "../lenden/sync.server";
 import db from "../db.server";
@@ -26,11 +27,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
   const body = await request.text();
   if (body.length > 256 * 1024) return reply(413, "body_too_large");
-  const ctx = await shopContext(shop);
-  if (!ctx || !ctx.settings.webhookSecret) return reply(503, "not_configured");
+  const secret = (await getSettings(shop))?.webhookSecret;
+  if (!secret) return reply(503, "not_configured");
 
   const now = Math.floor(Date.now() / 1000);
-  if (!verifyLendenSignature(body, request.headers.get("x-lenden-signature"), ctx.settings.webhookSecret, now)) {
+  if (!verifyLendenSignature(body, request.headers.get("x-lenden-signature"), secret, now)) {
     log(shop, "webhook with a missing, wrong or old signature refused.", "warn");
     return reply(401, "invalid_signature");
   }
@@ -61,6 +62,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     return reply(200, "ignored");
   }
 
+  const ctx = await shopContext(shop);
+  if (!ctx) return reply(503, "not_configured");
   let fresh;
   try {
     fresh = await ctx.api.getPayment(paymentId);

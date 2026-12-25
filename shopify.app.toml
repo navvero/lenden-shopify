@@ -14,7 +14,7 @@ automatically_update_urls_on_dev = true
 scopes = "read_orders,write_orders,read_merchant_managed_fulfillment_orders,write_merchant_managed_fulfillment_orders,read_third_party_fulfillment_orders,write_third_party_fulfillment_orders"
 
 [auth]
-redirect_urls = ["https://example.com/api/auth"]
+redirect_urls = ["https://example.com/auth/callback"]
 
 [webhooks]
 api_version = "2026-10"

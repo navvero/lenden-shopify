@@ -5,7 +5,7 @@
  * Lenden's error code (for example `external_id_conflict`).
  */
 
-export type LendenStatus = "pending" | "review" | "paid" | "expired" | "cancelled" | "refunded";
+type LendenStatus = "pending" | "review" | "paid" | "expired" | "cancelled" | "refunded";
 
 export interface LendenPayment {
   id: string;
@@ -120,12 +120,7 @@ export class LendenApi {
       );
     }
 
-    let data: unknown = null;
-    try {
-      data = await response.json();
-    } catch {
-      data = null;
-    }
+    const data: unknown = await response.json().catch(() => null);
     const payload = (data ?? {}) as { payment?: LendenPayment; error?: { code?: string; message?: string } };
     if (status >= 200 && status < 300 && payload.payment && typeof payload.payment === "object") {
       return payload.payment;

@@ -1,9 +1,12 @@
-.cache
+.git
+.github
+.react-router
+.shopify
+.env
+.env.*
 build
+data
 node_modules
 extensions/*/node_modules
 extensions/*/dist
-data
-.env
-.git
-.shopify
+test

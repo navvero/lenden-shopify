@@ -36,8 +36,7 @@ const PROVIDERS: Record<string, string> = {
 };
 
 /** Wallet name for order notes. */
-export function providerName(slug: string | null | undefined) {
-  if (!slug) return "a wallet";
+export function providerName(slug: string) {
   return PROVIDERS[slug] ?? slug;
 }
 
@@ -57,4 +56,21 @@ export function shopDomain(value: string | null | undefined): string | null {
   if (!value) return null;
   const host = value.replace(/^https?:\/\//i, "").split("/")[0].toLowerCase();
   return /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(host) ? host : null;
+}
+
+/** Longest order note Shopify keeps. */
+const NOTE_MAX = 5_000;
+
+/**
+ * An order note with a line added at the end. When the note gets too long, the oldest Lenden lines
+ * go first; what the buyer or the store wrote is kept.
+ */
+export function addNoteLine(note: string | null | undefined, line: string) {
+  const lines = note?.trimEnd() ? [...note.trimEnd().split("\n"), line] : [line];
+  while (lines.join("\n").length > NOTE_MAX) {
+    const oldest = lines.findIndex((text) => text.startsWith("[Lenden "));
+    if (oldest === -1 || oldest === lines.length - 1) break;
+    lines.splice(oldest, 1);
+  }
+  return lines.join("\n").slice(-NOTE_MAX);
 }

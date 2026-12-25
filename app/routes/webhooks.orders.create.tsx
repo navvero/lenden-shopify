@@ -1,8 +1,8 @@
 import type { ActionFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
 import { numericId } from "../lenden/format";
-import { isLendenGateway } from "../lenden/settings.server";
 import { ensurePayment, errorText, log, shopContext } from "../lenden/sync.server";
+import { isLendenGateway } from "../lenden/validate";
 
 /**
  * orders/create: start the Lenden payment for orders placed with the watched manual payment

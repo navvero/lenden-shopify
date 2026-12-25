@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bdPhone, formatTaka, numericId, providerName, shopDomain, toPaisa } from "../app/lenden/format";
+import { addNoteLine, bdPhone, formatTaka, numericId, providerName, shopDomain, toPaisa } from "../app/lenden/format";
 import { isLendenGateway, normalizeServerUrl } from "../app/lenden/validate";
 
 test("money in paisa", () => {
@@ -32,7 +32,6 @@ test("ids and shop domains", () => {
   assert.equal(shopDomain("evil.example.com"), null);
   assert.equal(shopDomain("my-shop.myshopify.com.evil.com"), null);
   assert.equal(providerName("bkash"), "bKash");
-  assert.equal(providerName(null), "a wallet");
 });
 
 test("server URL: https only, tidy", () => {
@@ -55,4 +54,15 @@ test("payment method name matching", () => {
   assert.equal(isLendenGateway(["bKash / Nagad (Lenden)"], " bkash / nagad (lenden) "), true);
   assert.equal(isLendenGateway(["Cash on Delivery (COD)"], "bKash / Nagad (Lenden)"), false);
   assert.equal(isLendenGateway(["bKash"], ""), false);
+});
+
+test("order notes keep the buyer's text and drop the oldest Lenden lines when full", () => {
+  assert.equal(addNoteLine(null, "[Lenden 1] a"), "[Lenden 1] a");
+  assert.equal(addNoteLine("Call first\n", "[Lenden 1] a"), "Call first\n[Lenden 1] a");
+  const old = Array.from({ length: 60 }, (_, i) => `[Lenden ${i}] ${"x".repeat(80)}`);
+  const lines = addNoteLine(["Call first", ...old].join("\n"), "[Lenden new] paid").split("\n");
+  assert.ok(lines.join("\n").length <= 5000);
+  assert.equal(lines[0], "Call first");
+  assert.equal(lines.at(-1), "[Lenden new] paid");
+  assert.ok(!lines.includes(old[0]) && lines.includes(old[59]));
 });

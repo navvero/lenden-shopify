@@ -5,13 +5,9 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import { LendenApi, LendenError } from "../lenden/api.server";
 import { appUrl } from "../lenden/links.server";
-import {
-  DEFAULT_METHOD_NAME,
-  getSettings,
-  normalizeServerUrl,
-  saveSettings,
-} from "../lenden/settings.server";
+import { DEFAULT_METHOD_NAME, getSettings, saveSettings } from "../lenden/settings.server";
 import { fetchShopCurrency, setAppUrlMetafield, type AdminClient } from "../lenden/shopify-orders.server";
+import { normalizeServerUrl } from "../lenden/validate";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
@@ -19,20 +15,15 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const shop = session.shop;
 
   // The checkout and order status extensions read the app's address from a shop metafield.
+  const base = appUrl();
   try {
-    await setAppUrlMetafield(client, appUrl());
+    await setAppUrlMetafield(client, base);
   } catch (error) {
     console.error(`[lenden] ${shop}: saving the app URL metafield failed:`, error);
   }
-  let currency = "";
-  try {
-    currency = await fetchShopCurrency(client);
-  } catch {
-    currency = "";
-  }
-
+  // Only used for a warning, so the page opens without it.
+  const currency = await fetchShopCurrency(client).catch(() => "");
   const settings = await getSettings(shop);
-  const base = appUrl();
   return {
     shop,
     currency,
@@ -46,41 +37,41 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   };
 };
 
-type ActionResult = { ok: true; message: string } | { ok: false; message: string };
+type ActionResult = { intent: "save" | "test"; ok: boolean; message: string };
 
 export const action = async ({ request }: ActionFunctionArgs): Promise<ActionResult> => {
   const { session } = await authenticate.admin(request);
   const shop = session.shop;
   const form = await request.formData();
-  const intent = String(form.get("intent") || "save");
+  const intent = form.get("intent") === "test" ? "test" : "save";
 
   if (intent === "test") {
     const settings = await getSettings(shop);
     const api = new LendenApi(settings?.serverUrl ?? "", settings?.apiKey ?? "");
-    if (!api.isConfigured()) return { ok: false, message: "Save the Lenden server URL and API key first." };
+    if (!api.isConfigured()) return { intent, ok: false, message: "Save the Lenden server URL and API key first." };
     try {
       await api.findPayment("lenden-connection-test");
-      return { ok: true, message: "Connected to Lenden." };
+      return { intent, ok: true, message: "Connected to Lenden." };
     } catch (error) {
       if (error instanceof LendenError && error.code === "not_found") {
-        return { ok: true, message: "Connected to Lenden: the API key works." };
+        return { intent, ok: true, message: "Connected to Lenden: the API key works." };
       }
       if (error instanceof LendenError && error.code === "unauthorized") {
-        return { ok: false, message: "Lenden refused the API key. Copy it again from the app in Lenden (or renew it there)." };
+        return { intent, ok: false, message: "Lenden refused the API key. Copy it again from the app in Lenden (or renew it there)." };
       }
-      return { ok: false, message: error instanceof Error ? error.message : String(error) };
+      return { intent, ok: false, message: error instanceof Error ? error.message : String(error) };
     }
   }
 
   const server = normalizeServerUrl(String(form.get("serverUrl") || ""));
-  if ("error" in server) return { ok: false, message: server.error };
+  if ("error" in server) return { intent, ok: false, message: server.error };
   const methodName = String(form.get("methodName") || "").trim().slice(0, 100);
-  if (!methodName) return { ok: false, message: "Enter the name of the manual payment method to watch." };
+  if (!methodName) return { intent, ok: false, message: "Enter the name of the manual payment method to watch." };
   const apiKey = String(form.get("apiKey") || "").trim();
-  if (apiKey && !apiKey.startsWith("lak_")) return { ok: false, message: "The API key starts with lak_." };
+  if (apiKey && !apiKey.startsWith("lak_")) return { intent, ok: false, message: "The API key starts with lak_." };
   const webhookSecret = String(form.get("webhookSecret") || "").trim();
   if (webhookSecret && !webhookSecret.startsWith("whsec_")) {
-    return { ok: false, message: "The webhook secret starts with whsec_." };
+    return { intent, ok: false, message: "The webhook secret starts with whsec_." };
   }
 
   await saveSettings(shop, {
@@ -90,7 +81,7 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
     methodName,
     sendCustomer: form.get("sendCustomer") === "on",
   });
-  return { ok: true, message: "Settings saved." };
+  return { intent, ok: true, message: "Settings saved." };
 };
 
 export default function Settings() {
@@ -103,6 +94,16 @@ export default function Settings() {
   const [sendCustomer, setSendCustomer] = useState(data.sendCustomer);
   const busy = fetcher.state !== "idle";
   const result = fetcher.data;
+
+  // Saved keys are never shown again; an empty field keeps the saved value. A refused save keeps what was typed.
+  const [handled, setHandled] = useState(result);
+  if (result !== handled) {
+    setHandled(result);
+    if (result?.ok && result.intent === "save") {
+      setApiKey("");
+      setWebhookSecret("");
+    }
+  }
 
   useEffect(() => {
     if (result?.ok) shopify.toast.show(result.message);
@@ -120,11 +121,6 @@ export default function Settings() {
       },
       { method: "post" },
     );
-    // Keys are never shown again once sent; an empty field keeps the saved value.
-    if (intent === "save") {
-      setApiKey("");
-      setWebhookSecret("");
-    }
   };
 
   const value = (event: Event) => (event.currentTarget as HTMLInputElement).value;
@@ -148,7 +144,7 @@ export default function Settings() {
         </s-banner>
       ) : null}
       {result && !result.ok ? (
-        <s-banner tone="critical" heading="Not saved">
+        <s-banner tone="critical" heading={result.intent === "save" ? "Not saved" : "Not connected"}>
           {result.message}
         </s-banner>
       ) : null}
@@ -237,6 +233,4 @@ export default function Settings() {
   );
 }
 
-export const headers: HeadersFunction = (headersArgs) => {
-  return boundary.headers(headersArgs);
-};
+export const headers: HeadersFunction = (headersArgs) => boundary.headers(headersArgs);

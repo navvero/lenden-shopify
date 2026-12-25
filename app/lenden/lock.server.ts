@@ -8,7 +8,7 @@ const STALE_MS = 60_000;
  * Run `work` while holding a short lock for `key`, so a Lenden webhook and a buyer's request
  * can't update the same order at once. Resolves to `{ ok: false }` when another request holds it.
  */
-export async function withLock<T>(key: string, work: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false }> {
+async function withLock<T>(key: string, work: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false }> {
   const token = randomUUID();
   const now = new Date();
   try {

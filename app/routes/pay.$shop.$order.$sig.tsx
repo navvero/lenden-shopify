@@ -2,6 +2,7 @@ import type { LoaderFunctionArgs } from "react-router";
 import { redirect } from "react-router";
 import { shopDomain } from "../lenden/format";
 import { verifyPayLink } from "../lenden/links.server";
+import { page } from "../lenden/page.server";
 import { fetchOrder } from "../lenden/shopify-orders.server";
 import { ensurePayment, errorText, log, refreshCurrentPayment, shopContext } from "../lenden/sync.server";
 
@@ -13,17 +14,6 @@ import { ensurePayment, errorText, log, refreshCurrentPayment, shopContext } fro
  * back to the same link with ?return=1: the payment is checked at once (in case the webhook is
  * late) and the buyer goes on to the order status page.
  */
-function page(status: number, title: string, text: string, link?: { href: string; label: string }) {
-  const escape = (value: string) =>
-    value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
-  const action = link ? `<p><a href="${escape(link.href)}">${escape(link.label)}</a></p>` : "";
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escape(title)}</title><style>body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1.25rem;color:#1a1a1a;line-height:1.5}h1{font-size:1.25rem}a{color:#005bd3}</style></head><body><h1>${escape(title)}</h1><p>${escape(text)}</p>${action}</body></html>`;
-  return new Response(html, {
-    status,
-    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" },
-  });
-}
-
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const shop = shopDomain(params.shop);
   const orderId = params.order ?? "";
@@ -64,7 +54,6 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
         return page(409, "Payment unavailable", "This payment method takes Taka (BDT) only.");
       case "busy":
         return page(503, "One moment", "This order is being updated. Please open the link again in a few seconds.");
-      case "not_configured":
       case "error":
         return page(503, "Payment unavailable", "The payment could not be started. Please try again in a moment.");
     }

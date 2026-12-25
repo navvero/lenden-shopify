@@ -2,8 +2,6 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import db from "../db.server";
 import { LendenApi } from "./api.server";
 
-export { isLendenGateway, normalizeServerUrl } from "./validate";
-
 /**
  * Per-shop Lenden settings. The API key and webhook secret are stored encrypted (AES-256-GCM) with
  * a key derived from SHOPIFY_API_SECRET, so a copy of the database alone doesn't reveal them.
@@ -28,7 +26,7 @@ function encryptionKey() {
   return createHash("sha256").update(`lenden-settings:${secret}`).digest();
 }
 
-export function encrypt(plain: string) {
+function encrypt(plain: string) {
   if (!plain) return "";
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", encryptionKey(), iv);
@@ -36,7 +34,7 @@ export function encrypt(plain: string) {
   return ["v1", iv.toString("base64url"), cipher.getAuthTag().toString("base64url"), data.toString("base64url")].join(".");
 }
 
-export function decrypt(stored: string) {
+function decrypt(stored: string) {
   if (!stored) return "";
   const [version, iv, tag, data] = stored.split(".");
   if (version !== "v1" || !iv || !tag || data === undefined) return "";
@@ -100,7 +98,7 @@ export async function saveSettings(shop: string, input: SettingsInput) {
   });
 }
 
-/** The link secret of a shop, made on first use (signs the buyer's payment links). */
+/** The secret that signs the shop's payment links, or null when the shop isn't set up. */
 export async function linkSecretFor(shop: string) {
   const row = await db.lendenSettings.findUnique({ where: { shop }, select: { linkSecret: true } });
   return row?.linkSecret ?? null;

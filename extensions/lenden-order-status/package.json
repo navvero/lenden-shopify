@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "license": "GPL-2.0-or-later",
   "dependencies": {
-    "preact": "^10.10.0",
+    "preact": "^10.29.8",
     "@preact/signals": "^2.3.0",
     "@shopify/ui-extensions": "2026.10.x"
   }

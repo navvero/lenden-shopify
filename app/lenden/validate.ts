@@ -1,4 +1,4 @@
-/** Checks shared by the settings page and the order code (no server dependencies, so tests can load them). */
+/** Checks shared by the settings page and the order code (nothing from the server, so any module can load them). */
 
 const DEV_HOST = /^(localhost|127\.0\.0\.1|\[::1\])$|\.(localhost|test)$/;
 

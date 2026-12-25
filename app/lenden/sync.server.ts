@@ -14,7 +14,7 @@ import { LendenApi, LendenError, type CreatePaymentBody, type LendenPayment } fr
 import { bdPhone, formatTaka, providerName, toPaisa } from "./format";
 import { payLink } from "./links.server";
 import { withLockWait } from "./lock.server";
-import { getConfigured, isLendenGateway, type LendenSettings } from "./settings.server";
+import { getConfigured, type LendenSettings } from "./settings.server";
 import {
   addOrderTags,
   appendOrderNote,
@@ -26,10 +26,11 @@ import {
   type AdminClient,
   type ShopifyOrder,
 } from "./shopify-orders.server";
+import { isLendenGateway } from "./validate";
 
-export const TAG_PAID = "lenden-paid";
-export const TAG_CHECK = "lenden-check";
-export const TAG_REFUNDED = "lenden-refunded";
+const TAG_PAID = "lenden-paid";
+const TAG_CHECK = "lenden-check";
+const TAG_REFUNDED = "lenden-refunded";
 
 export interface ShopContext {
   shop: string;
@@ -58,7 +59,7 @@ export async function shopContext(shop: string): Promise<ShopContext | null> {
   }
 }
 
-export function lockKey(shop: string, orderId: string) {
+function lockKey(shop: string, orderId: string) {
   return `${shop}:${orderId}`;
 }
 
@@ -125,9 +126,8 @@ async function once(record: LendenOrder, marker: string) {
   const fresh = await db.lendenOrder.findUniqueOrThrow({ where: { id: record.id } });
   const done = parseList(fresh.done);
   if (done.includes(marker)) return false;
-  done.push(marker);
-  await db.lendenOrder.update({ where: { id: record.id }, data: { done: JSON.stringify(done.slice(-200)) } });
-  record.done = JSON.stringify(done);
+  record.done = JSON.stringify([...done, marker]);
+  await db.lendenOrder.update({ where: { id: record.id }, data: { done: record.done } });
   return true;
 }
 
@@ -149,10 +149,9 @@ function orderIsPaid(order: ShopifyOrder) {
 }
 
 export type EnsureResult =
-  | { kind: "not_configured" }
   | { kind: "not_found" }
   | { kind: "not_lenden" }
-  | { kind: "wrong_currency"; currency: string }
+  | { kind: "wrong_currency" }
   | { kind: "cancelled"; statusUrl: string }
   | { kind: "paid"; statusUrl: string }
   | { kind: "pending" | "review"; checkoutUrl: string; statusUrl: string }
@@ -172,12 +171,11 @@ async function ensureLocked(ctx: ShopContext, orderId: string, source: string): 
   const order = await fetchOrder(ctx.admin, orderId);
   if (!order) return { kind: "not_found" };
   if (!isLendenGateway(order.paymentGatewayNames, ctx.settings.methodName)) return { kind: "not_lenden" };
-  if (order.outstanding.currencyCode !== "BDT") return { kind: "wrong_currency", currency: order.outstanding.currencyCode };
+  if (order.outstanding.currencyCode !== "BDT") return { kind: "wrong_currency" };
   if (order.cancelledAt) return { kind: "cancelled", statusUrl: order.statusPageUrl };
   if (orderIsPaid(order)) return { kind: "paid", statusUrl: order.statusPageUrl };
 
   const record = await loadRecord(ctx.shop, order);
-  const externalId = order.orderId;
   const body = await paymentBody(ctx, order);
 
   let payment: LendenPayment;
@@ -187,7 +185,7 @@ async function ensureLocked(ctx: ShopContext, orderId: string, source: string): 
     } catch (error) {
       if (!(error instanceof LendenError) || error.code !== "external_id_conflict") throw error;
       // The amount due changed since the last try (the order was edited): close the old payment, make a new one.
-      payment = await replacePayment(ctx, order, record, body, externalId);
+      payment = await replacePayment(ctx, order, record, body);
     }
   } catch (error) {
     log(ctx.shop, `order ${order.name}: creating the payment failed (${source}): ${errorText(error)}`, "error");
@@ -256,9 +254,8 @@ async function replacePayment(
   order: ShopifyOrder,
   record: LendenOrder,
   body: CreatePaymentBody,
-  externalId: string,
 ): Promise<LendenPayment> {
-  const existing = await ctx.api.findPayment(externalId);
+  const existing = await ctx.api.findPayment(order.orderId);
   if (existing.status === "expired" || existing.status === "cancelled") {
     // Already closed: nothing to cancel.
     return ctx.api.createPayment(body);
@@ -348,73 +345,57 @@ async function applyLocked(ctx: ShopContext, record: LendenOrder, order: Shopify
 }
 
 async function markPaid(ctx: ShopContext, record: LendenOrder, order: ShopifyOrder, payment: LendenPayment) {
-  const due = toPaisa(order.outstanding.amount) ?? 0;
-  const amount = toPaisa(payment.amount) ?? -1;
-
-  if (record.paidPaymentId === payment.id) {
-    // Marked as paid for this payment already. Finish the job if Shopify didn't record it, then
-    // check its SMS, which may have arrived since and shown less money.
-    if (!orderIsPaid(order) && order.canMarkAsPaid && due === amount) {
-      await markOrderAsPaid(ctx.admin, order.id);
-    }
-    await holdIfShort(ctx, record, order, payment);
-    return;
-  }
-
   if (orderIsPaid(order)) {
-    if (await once(record, `extra:${payment.id}`)) {
-      await tag(ctx, order, [TAG_CHECK]);
-      await note(
-        ctx,
-        order,
-        `Lenden payment ${payment.id} (TrxID ${payment.trxId || "—"}) also paid this order, which was already paid. Refund it in Lenden.`,
-      );
+    if (record.paidPaymentId !== payment.id) {
+      if (await once(record, `extra:${payment.id}`)) {
+        await tag(ctx, order, [TAG_CHECK]);
+        await note(
+          ctx,
+          order,
+          `Lenden payment ${payment.id} (TrxID ${payment.trxId || "—"}) also paid this order, which was already paid. Refund it in Lenden.`,
+        );
+      }
+      return;
     }
-    return;
-  }
-
-  if (due !== amount) {
-    if (await once(record, `mismatch:${payment.id}`)) {
-      await flag(
-        ctx,
-        order,
-        `Lenden payment ${payment.id} paid ৳${payment.amount}, but ৳${formatTaka(due)} is due on the order, so it was not marked as paid. Check it before shipping.`,
-      );
+  } else if (!parseList(record.done).includes(`paid:${payment.id}`)) {
+    const due = toPaisa(order.outstanding.amount) ?? 0;
+    if (due !== toPaisa(payment.amount)) {
+      if (await once(record, `mismatch:${payment.id}`)) {
+        await flag(
+          ctx,
+          order,
+          `Lenden payment ${payment.id} paid ৳${payment.amount}, but ৳${formatTaka(due)} is due on the order, so it was not marked as paid. Check it before shipping.`,
+        );
+      }
+      return;
     }
-    return;
-  }
-
-  if (!order.canMarkAsPaid) {
-    if (await once(record, `cannot:${payment.id}`)) {
-      await flag(ctx, order, `Lenden payment ${payment.id} is paid, but Shopify doesn't allow marking this order as paid. Check it.`);
+    if (!order.canMarkAsPaid) {
+      if (await once(record, `cannot:${payment.id}`)) {
+        await flag(ctx, order, `Lenden payment ${payment.id} is paid, but Shopify doesn't allow marking this order as paid. Check it.`);
+      }
+      return;
     }
-    return;
-  }
-
-  // Remember first: if anything below fails, the retried webhook finishes the job instead of
-  // seeing a paid order and calling the payment a second one.
-  const updated = await db.lendenOrder.update({
-    where: { id: record.id },
-    data: { paidPaymentId: payment.id, currentPaymentId: payment.id },
-  });
-  Object.assign(record, updated);
-  try {
+    // Remember first: if the answer from Shopify gets lost, the retried webhook finds a paid order
+    // and knows this payment paid it, instead of calling it a second one.
+    const updated = await db.lendenOrder.update({
+      where: { id: record.id },
+      data: { paidPaymentId: payment.id, currentPaymentId: payment.id },
+    });
+    Object.assign(record, updated);
     await markOrderAsPaid(ctx.admin, order.id);
-  } catch (error) {
-    await db.lendenOrder.update({ where: { id: record.id }, data: { paidPaymentId: null } });
-    record.paidPaymentId = null;
-    throw error;
   }
 
-  let text = `Paid with ${providerName(payment.provider)}. TrxID: ${payment.trxId || "—"}. Lenden payment: ${payment.id}.`;
-  if (payment.payerNumber) text += ` Payer number: ${payment.payerNumber}.`;
-  if ((toPaisa(payment.fee) ?? 0) > 0) text += ` The buyer also paid a ৳${payment.fee} fee.`;
-  if (payment.smsConfirmed === false) {
-    text += " Confirmed before its SMS arrived; Lenden can still reverse it if the money never comes.";
+  if (await once(record, `paid:${payment.id}`)) {
+    let text = `${payment.provider ? `Paid with ${providerName(payment.provider)}` : "Paid in Lenden"}. TrxID: ${payment.trxId || "—"}. Lenden payment: ${payment.id}.`;
+    if (payment.payerNumber) text += ` Payer number: ${payment.payerNumber}.`;
+    if ((toPaisa(payment.fee) ?? 0) > 0) text += ` The buyer also paid a ৳${payment.fee} fee.`;
+    if (payment.smsConfirmed === false) {
+      text += " Confirmed before its SMS arrived; Lenden can still reverse it if the money never comes.";
+    }
+    await tag(ctx, order, [TAG_PAID]);
+    await note(ctx, order, text);
   }
-  await tag(ctx, order, [TAG_PAID]);
-  await note(ctx, order, text);
-  // The order is paid now; holdIfShort looks only at the payment.
+  // Checked every time: the SMS may arrive after the order was marked as paid, and show less money.
   await holdIfShort(ctx, record, order, payment);
 }
 

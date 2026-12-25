@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 /** Oldest signature accepted, in seconds. */
-export const SIGNATURE_TOLERANCE = 300;
+const SIGNATURE_TOLERANCE = 300;
 
 /**
  * Whether `X-Lenden-Signature: t=<unix>,v1=<hex>` signs the raw body with the secret and is at

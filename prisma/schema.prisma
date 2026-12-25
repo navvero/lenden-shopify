@@ -1,18 +1,15 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
 generator client {
   provider = "prisma-client-js"
 }
 
-// Note that some adapters may set a maximum length for the String type by default, please ensure your strings are long
-// enough when changing adapters.
-// See https://www.prisma.io/docs/orm/reference/prisma-schema-reference#string for more information
+// Some databases limit String to a short length by default (MySQL: 191 characters). When changing the
+// provider, give the token, key and note-like columns a longer type.
 datasource db {
   provider = "sqlite"
   url      = "file:../data/lenden.sqlite"
 }
 
+// The shop's Shopify session (fields set by @shopify/shopify-app-session-storage-prisma).
 model Session {
   id            String    @id
   shop          String

@@ -1,15 +1,16 @@
 {
+  "include": ["./src", "./shopify.d.ts"],
   "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
     "jsx": "react-jsx",
     "jsxImportSource": "preact",
-    "target": "ES2020",
-    "checkJs": true,
-    "allowJs": true,
-    "moduleResolution": "Bundler",
-    "esModuleInterop": true,
+    "types": [],
     "strict": true,
-    "noEmit": true,
-    "skipLibCheck": true
-  },
-  "include": ["./src", "./shopify.d.ts"]
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  }
 }

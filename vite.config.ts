@@ -1,61 +1,22 @@
 import { reactRouter } from "@react-router/dev/vite";
-import { defineConfig, type UserConfig } from "vite";
-import tsconfigPaths from "vite-tsconfig-paths";
+import { defineConfig } from "vite";
 
-// Related: https://github.com/remix-run/remix/issues/2835#issuecomment-1144102176
-// Replace the HOST env var with SHOPIFY_APP_URL so that it doesn't break the Vite server.
-// The CLI will eventually stop passing in HOST,
-// so we can remove this workaround after the next major release.
-if (
-  process.env.HOST &&
-  (!process.env.SHOPIFY_APP_URL ||
-    process.env.SHOPIFY_APP_URL === process.env.HOST)
-) {
-  process.env.SHOPIFY_APP_URL = process.env.HOST;
-  delete process.env.HOST;
-}
-
-const host = new URL(process.env.SHOPIFY_APP_URL || "http://localhost")
-  .hostname;
-
-let hmrConfig;
-if (host === "localhost") {
-  hmrConfig = {
-    protocol: "ws",
-    host: "localhost",
-    port: 64999,
-    clientPort: 64999,
-  };
-} else {
-  hmrConfig = {
-    protocol: "wss",
-    host: host,
-    port: parseInt(process.env.FRONTEND_PORT!) || 8002,
-    clientPort: 443,
-  };
-}
+// `shopify app dev` serves the app through a tunnel and passes the tunnel's address in HOST.
+if (process.env.HOST) process.env.SHOPIFY_APP_URL ||= process.env.HOST;
+const { hostname } = new URL(process.env.SHOPIFY_APP_URL || "http://localhost");
 
 export default defineConfig({
+  plugins: [reactRouter()],
   server: {
-    allowedHosts: [host],
-    cors: {
-      preflightContinue: true,
-    },
-    port: Number(process.env.PORT || 3000),
-    hmr: hmrConfig,
-    fs: {
-      // See https://vitejs.dev/config/server-options.html#server-fs-allow for more information
-      allow: ["app", "node_modules"],
-    },
+    port: Number(process.env.PORT) || 3000,
+    allowedHosts: [hostname],
+    cors: { preflightContinue: true },
+    // The tunnel is public: serve only the code, never the database or other project files.
+    fs: { allow: ["app", "node_modules"] },
+    hmr:
+      hostname === "localhost"
+        ? { protocol: "ws", host: "localhost", port: 64999, clientPort: 64999 }
+        : { protocol: "wss", host: hostname, port: Number(process.env.FRONTEND_PORT) || 8002, clientPort: 443 },
   },
-  plugins: [
-    reactRouter(),
-    tsconfigPaths(),
-  ],
-  build: {
-    assetsInlineLimit: 0,
-  },
-  optimizeDeps: {
-    include: ["@shopify/app-bridge-react"],
-  },
-}) satisfies UserConfig;
+  build: { assetsInlineLimit: 0 },
+});

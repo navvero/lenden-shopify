@@ -22,6 +22,7 @@ What this means in practice:
 - The payment shows in Shopify as a manual payment (a sale on the manual method), not as a gateway transaction. The wallet, TrxID and payer number are in the order note.
 - Refunds are made in Lenden (the money goes back from your wallet by hand); the app notes them on the order, and you record the refund in Shopify.
 - Only Taka (BDT). The app leaves orders whose shop currency isn't BDT alone.
+- One paid Lenden payment per order. If you add items to an order that is already paid, collect the difference another way.
 
 ## What the app does
 
@@ -45,7 +46,7 @@ What this means in practice:
 - A Lenden server you run, reachable over HTTPS from where this app runs, and able to reach the app for webhooks.
 - A Shopify store whose currency is Bangladeshi Taka (BDT).
 - A [Shopify Partner](https://www.shopify.com/partners) account (free) to create the app in the Dev Dashboard. Each shop owner runs their own copy of this app, installed on their own store (custom distribution). It isn't a public App Store app.
-- Node.js 22.20 or later (or Docker) to run it.
+- Node.js 22.20 or later (or Docker) to run it, and [Shopify CLI](https://shopify.dev/docs/api/shopify-cli) (`npm install -g @shopify/cli`) to set it up.
 
 ## Setup
 
@@ -155,7 +156,7 @@ Checks (CI runs the same):
 npm run check
 ```
 
-`npm run check` runs the TypeScript check (app and both extensions), ESLint and the tests. The tests run the order flow against a fake Shopify Admin API and a fake Lenden server on a throwaway database. They cover payment creation and reuse, marking paid exactly once, short SMS, mismatches, a changed amount, reversal, expiry, refunds, a second payment, store cancellation and the webhook signature.
+`npm run check` runs the TypeScript check (app and both extensions), ESLint and the tests. The tests run the order flow against a fake Shopify Admin API and a fake Lenden server on a throwaway database. They cover payment creation and reuse, marking paid exactly once, a failed or lost answer from Shopify, short SMS, mismatches, a changed amount, reversal, expiry, refunds, a second payment, store cancellation and the webhook signature.
 
 ### How the code is organised
 
@@ -163,6 +164,7 @@ npm run check
 - `app/lenden/sync.server.ts`: `ensurePayment()` (make or reuse the order's payment) and `applyPayment()`, the one place that changes an order to match its Lenden payment. Every path is safe to run twice.
 - `app/lenden/shopify-orders.server.ts`: the Admin GraphQL calls (order, mark as paid, note, tags, metafields, fulfillment hold).
 - `app/lenden/signature.server.ts`, `links.server.ts`, `lock.server.ts`, `settings.server.ts`: webhook signatures, signed payment links, the per-order lock, encrypted settings.
+- `app/routes.ts`: every address the app answers and the file that handles it.
 - `app/routes/webhooks.lenden.tsx`, `webhooks.orders.*.tsx`, `pay.$shop.$order.$sig.tsx`, `api.*.payment.tsx`, `app._index.tsx`: Lenden webhooks, Shopify webhooks, the payment link, the extension endpoints and the settings page.
 - `extensions/lenden-thank-you`, `extensions/lenden-order-status`: the **Pay now** blocks (Preact, Polaris web components; English and Bangla).
 

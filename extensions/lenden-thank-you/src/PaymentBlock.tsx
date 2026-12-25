@@ -12,7 +12,7 @@ type State =
   | { state: "pay" | "review"; url: string }
   | { state: "paid" }
   | { state: "cancelled" }
-  | { state: "error"; message: string };
+  | { state: "error" };
 
 interface Props {
   /** Path on the app server, for example "/api/checkout/payment". */
@@ -44,9 +44,9 @@ async function ask(base: string, path: string, orderId: string): Promise<State> 
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ orderId }),
     });
-    return response.ok ? ((await response.json()) as State) : { state: "error", message: t("error") };
+    return response.ok ? ((await response.json()) as State) : { state: "error" };
   } catch {
-    return { state: "error", message: t("error") };
+    return { state: "error" };
   }
 }
 
@@ -61,11 +61,10 @@ export function PaymentBlock({ path, orderId }: Props) {
     const run = async (attempt: number) => {
       const next = await ask(base, path, orderId);
       if (stopped) return;
-      setResult(next);
       // Ask again while the order is being made in Shopify, or while a payment is being checked.
-      if ((next.state === "waiting" || next.state === "review") && attempt < MAX_POLLS) {
-        timer = setTimeout(() => void run(attempt + 1), POLL_MS);
-      }
+      const again = (next.state === "waiting" || next.state === "review") && attempt < MAX_POLLS;
+      setResult(next.state === "waiting" && !again ? { state: "error" } : next);
+      if (again) timer = setTimeout(() => void run(attempt + 1), POLL_MS);
     };
     void run(0);
     return () => {
@@ -114,7 +113,7 @@ export function PaymentBlock({ path, orderId }: Props) {
     case "error":
       return (
         <s-banner heading={t("heading")} tone="critical">
-          <s-text>{result.message}</s-text>
+          <s-text>{t("error")}</s-text>
         </s-banner>
       );
     default:

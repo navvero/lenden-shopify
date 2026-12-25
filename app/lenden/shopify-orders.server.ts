@@ -1,13 +1,13 @@
 /**
  * The few Admin GraphQL calls the app makes on orders.
  */
-import { orderGid } from "./format";
+import { addNoteLine, numericId, orderGid } from "./format";
 
 export interface AdminClient {
   graphql: (query: string, options?: { variables?: Record<string, unknown> }) => Promise<Response>;
 }
 
-export class ShopifyError extends Error {
+class ShopifyError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ShopifyError";
@@ -45,17 +45,14 @@ export interface ShopifyOrder {
   displayFinancialStatus: string | null;
   canMarkAsPaid: boolean;
   statusPageUrl: string;
-  currencyCode: string;
   outstanding: { amount: string; currencyCode: string };
   customerId: string | null;
-  note: string | null;
 }
 
 const ORDER_QUERY = `#graphql
   query LendenOrder($id: ID!) {
     order(id: $id) {
       id
-      legacyResourceId
       name
       createdAt
       cancelledAt
@@ -63,17 +60,14 @@ const ORDER_QUERY = `#graphql
       displayFinancialStatus
       canMarkAsPaid
       statusPageUrl
-      currencyCode
       totalOutstandingSet { shopMoney { amount currencyCode } }
       customer { id }
-      note
     }
   }`;
 
 interface OrderQueryResult {
   order: null | {
     id: string;
-    legacyResourceId: string;
     name: string;
     createdAt: string;
     cancelledAt: string | null;
@@ -81,10 +75,8 @@ interface OrderQueryResult {
     displayFinancialStatus: string | null;
     canMarkAsPaid: boolean;
     statusPageUrl: string;
-    currencyCode: string;
     totalOutstandingSet: { shopMoney: { amount: string; currencyCode: string } };
     customer: { id: string } | null;
-    note: string | null;
   };
 }
 
@@ -94,7 +86,7 @@ export async function fetchOrder(admin: AdminClient, orderId: string): Promise<S
   if (!o) return null;
   return {
     id: o.id,
-    orderId: String(o.legacyResourceId),
+    orderId: numericId(o.id) ?? orderId,
     name: o.name,
     createdAt: o.createdAt,
     cancelledAt: o.cancelledAt,
@@ -102,14 +94,12 @@ export async function fetchOrder(admin: AdminClient, orderId: string): Promise<S
     displayFinancialStatus: o.displayFinancialStatus,
     canMarkAsPaid: o.canMarkAsPaid,
     statusPageUrl: o.statusPageUrl,
-    currencyCode: o.currencyCode,
     outstanding: o.totalOutstandingSet.shopMoney,
     customerId: o.customer?.id ?? null,
-    note: o.note,
   };
 }
 
-export interface BuyerContact {
+interface BuyerContact {
   name?: string;
   phone?: string;
   email?: string;
@@ -180,14 +170,13 @@ export async function appendOrderNote(admin: AdminClient, orderGidValue: string,
       query LendenOrderNote($id: ID!) { order(id: $id) { note } }`,
     { id: orderGidValue },
   );
-  const note = current.order?.note ? `${current.order.note.trimEnd()}\n${line}` : line;
   const data = await gql<{ orderUpdate: { userErrors: { message: string }[] } }>(
     admin,
     `#graphql
       mutation LendenOrderUpdate($input: OrderInput!) {
         orderUpdate(input: $input) { userErrors { field message } }
       }`,
-    { input: { id: orderGidValue, note: note.slice(-5000) } },
+    { input: { id: orderGidValue, note: addNoteLine(current.order?.note, line) } },
   );
   throwUserErrors(data.orderUpdate.userErrors, "orderUpdate");
 }
@@ -202,18 +191,6 @@ export async function addOrderTags(admin: AdminClient, orderGidValue: string, ta
     { id: orderGidValue, tags },
   );
   throwUserErrors(data.tagsAdd.userErrors, "tagsAdd");
-}
-
-export async function removeOrderTags(admin: AdminClient, orderGidValue: string, tags: string[]) {
-  const data = await gql<{ tagsRemove: { userErrors: { message: string }[] } }>(
-    admin,
-    `#graphql
-      mutation LendenTagsRemove($id: ID!, $tags: [String!]!) {
-        tagsRemove(id: $id, tags: $tags) { userErrors { field message } }
-      }`,
-    { id: orderGidValue, tags },
-  );
-  throwUserErrors(data.tagsRemove.userErrors, "tagsRemove");
 }
 
 /** Save the buyer's payment link on the order (metafield lenden.payment_url, usable in emails). */

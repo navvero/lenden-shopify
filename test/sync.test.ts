@@ -106,7 +106,6 @@ class FakeLenden {
 
 interface FakeOrder {
   id: string;
-  legacyResourceId: string;
   name: string;
   createdAt: string;
   cancelledAt: string | null;
@@ -114,7 +113,6 @@ interface FakeOrder {
   displayFinancialStatus: string;
   canMarkAsPaid: boolean;
   statusPageUrl: string;
-  currencyCode: string;
   totalOutstandingSet: { shopMoney: { amount: string; currencyCode: string } };
   customer: { id: string } | null;
   note: string | null;
@@ -126,11 +124,12 @@ interface FakeOrder {
 
 class FakeAdmin implements AdminClient {
   orders = new Map<string, FakeOrder>();
+  /** Fail the next "mark as paid": before Shopify does it, or after (the answer is lost). */
+  failMark: "before" | "after" | null = null;
 
   add(orderId: string, amount = "1250.00", gateway = DEFAULT_METHOD_NAME) {
     const order: FakeOrder = {
       id: `gid://shopify/Order/${orderId}`,
-      legacyResourceId: orderId,
       name: `#${orderId.slice(-4)}`,
       createdAt: new Date().toISOString(),
       cancelledAt: null,
@@ -138,7 +137,6 @@ class FakeAdmin implements AdminClient {
       displayFinancialStatus: "PENDING",
       canMarkAsPaid: true,
       statusPageUrl: `https://store.example.com/orders/${orderId}/authenticate?key=k`,
-      currencyCode: "BDT",
       totalOutstandingSet: { shopMoney: { amount, currencyCode: "BDT" } },
       customer: null,
       note: "Please call before delivery",
@@ -186,6 +184,10 @@ class FakeAdmin implements AdminClient {
         data = { metafieldsSet: ok };
         break;
       case "LendenMarkAsPaid":
+        if (this.failMark === "before") {
+          this.failMark = null;
+          throw new Error("connection reset");
+        }
         if (!order!.canMarkAsPaid) {
           data = { orderMarkAsPaid: { order: null, userErrors: [{ field: ["id"], message: "Order cannot be marked as paid." }] } };
         } else {
@@ -194,6 +196,10 @@ class FakeAdmin implements AdminClient {
           order!.displayFinancialStatus = "PAID";
           order!.canMarkAsPaid = false;
           data = { orderMarkAsPaid: { order: { id: order!.id, displayFinancialStatus: "PAID" }, ...ok } };
+          if (this.failMark === "after") {
+            this.failMark = null;
+            throw new Error("connection reset");
+          }
         }
         break;
       case "LendenFulfillmentOrders":
@@ -296,6 +302,23 @@ test("a paid payment marks the order as paid once, however many webhooks come", 
   assert.equal((await ensurePayment(ctx, id, "test")).kind, "paid");
   assert.equal(lenden.creates, 1);
 });
+
+for (const when of ["before", "after"] as const) {
+  test(`a failure ${when} Shopify marks the order as paid is finished by the retried webhook`, async () => {
+    const id = newOrderId();
+    const order = admin.add(id);
+    await ensurePayment(ctx, id, "test");
+    const paid = lenden.pay("pay_1");
+    admin.failMark = when;
+    await assert.rejects(applyPayment(ctx, id, paid, "webhook"));
+    await applyPayment(ctx, id, paid, "webhook");
+    await applyPayment(ctx, id, paid, "webhook");
+    assert.equal(order.marks, 1);
+    assert.deepEqual(order.tags, ["lenden-paid"]);
+    assert.equal(lines(order).filter((l) => l.includes("Paid with bKash")).length, 1);
+    assert.equal(lines(order).some((l) => l.includes("also paid this order")), false);
+  });
+}
 
 test("a short SMS holds the order once per payment", async () => {
   const id = newOrderId();

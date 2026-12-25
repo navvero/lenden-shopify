@@ -12,15 +12,15 @@ import { ensurePayment, errorText, log, shopContext } from "./sync.server";
  * - `review`: the payment is being checked (bank transfer or QR proof).
  * - `paid`, `cancelled`, `error`.
  */
-export type ExtensionState =
+type ExtensionState =
   | { state: "none" }
   | { state: "waiting" }
   | { state: "pay" | "review"; url: string }
   | { state: "paid" }
   | { state: "cancelled" }
-  | { state: "error"; message: string };
+  | { state: "error" };
 
-/** A buyer's thank-you page may be opened without a customer account; only recent orders then. */
+/** How long an order is answered for when nothing ties it to the buyer. */
 const GUEST_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export async function extensionState(sessionToken: JwtPayload, rawOrderId: unknown): Promise<ExtensionState> {
@@ -34,10 +34,10 @@ export async function extensionState(sessionToken: JwtPayload, rawOrderId: unkno
     const order = await fetchOrder(ctx.admin, orderId);
     if (!order) return { state: "waiting" };
     // The session token proves the shop, not the buyer: tie the order to the signed-in customer
-    // when there is one, and otherwise answer only for recent orders.
+    // when both are known, and otherwise answer only for recent orders.
     const customer = typeof sessionToken.sub === "string" && sessionToken.sub.includes("Customer") ? sessionToken.sub : null;
-    if (customer) {
-      if (order.customerId && numericId(order.customerId) !== numericId(customer)) return { state: "none" };
+    if (customer && order.customerId) {
+      if (numericId(order.customerId) !== numericId(customer)) return { state: "none" };
     } else if (Date.now() - new Date(order.createdAt).getTime() > GUEST_WINDOW_MS) {
       return { state: "none" };
     }
@@ -57,12 +57,12 @@ export async function extensionState(sessionToken: JwtPayload, rawOrderId: unkno
       case "busy":
         return { state: "waiting" };
       case "error":
-        return { state: "error", message: result.message };
+        return { state: "error" };
       default:
         return { state: "none" };
     }
   } catch (error) {
     log(shop, `order ${orderId}: extension request failed: ${errorText(error)}`, "error");
-    return { state: "error", message: "The payment could not be loaded. Please reload the page." };
+    return { state: "error" };
   }
 }

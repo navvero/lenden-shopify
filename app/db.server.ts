@@ -1,20 +1,12 @@
 import { PrismaClient } from "@prisma/client";
 
-declare global {
-  // eslint-disable-next-line no-var
-  var prismaGlobal: PrismaClient;
-}
+const store = globalThis as typeof globalThis & { prisma?: PrismaClient };
 
 // DATABASE_URL overrides the database named in prisma/schema.prisma (the tests use their own).
-const create = () =>
-  new PrismaClient(process.env.DATABASE_URL ? { datasourceUrl: process.env.DATABASE_URL } : undefined);
+const db =
+  store.prisma ?? new PrismaClient(process.env.DATABASE_URL ? { datasourceUrl: process.env.DATABASE_URL } : undefined);
 
-if (process.env.NODE_ENV !== "production") {
-  if (!global.prismaGlobal) {
-    global.prismaGlobal = create();
-  }
-}
+// The dev server reloads this module on every change; keep one client (and its connections).
+if (process.env.NODE_ENV !== "production") store.prisma = db;
 
-const prisma = global.prismaGlobal ?? create();
-
-export default prisma;
+export default db;
